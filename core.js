@@ -21,6 +21,7 @@
   const MAX_WORDS = 60;
   const MAX_GENERATION_MS = 1500;
   const MAX_DEFINITION_LENGTH = 160;
+  const MIN_SAMPLE_WORDS = 2;
   const SAMPLE_LANGS = ["ca", "es", "en"];
   const SAMPLE_DIFFICULTIES = new Set(["easy", "medium", "hard"]);
   const SAMPLE_SIZES = new Set(["auto", "8", "10", "12", "14", "16"]);
@@ -468,6 +469,7 @@
     MAX_GENERATION_MS,
     MAX_GRID_SIZE,
     MAX_WORDS,
+    MIN_SAMPLE_WORDS,
     SAMPLE_LANGS,
     SAMPLE_DIFFICULTIES,
     SAMPLE_SIZES,

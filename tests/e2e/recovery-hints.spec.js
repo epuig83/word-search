@@ -324,7 +324,7 @@ test("pupils can lift the time-up card to study the revealed solution", async ({
   await expect(page.locator("#reset-progress-button")).toBeVisible();
 });
 
-test("a pupil who runs out of time can still send a partial result", async ({ page }) => {
+test("a late timer tick caps the partial result at the deadline, including after reload", async ({ page }) => {
   await installPausedClock(page);
   await page.addInitScript(() => { window.__opened = []; window.open = url => { window.__opened.push(url); return null; }; });
   await generatePuzzle(page, {
@@ -332,11 +332,31 @@ test("a pupil who runs out of time can still send a partial result", async ({ pa
     formTemplate: "https://docs.google.com/forms/d/e/ABC/viewform?entry.1=n&entry.2=c&entry.3=r&entry.4=t",
   });
   await startStudentSession(page);
-  await page.clock.runFor(301000);
+  await page.clock.fastForward(480000);
+  await expect(page.locator("#send-results-button")).toBeVisible();
+  const progress = await page.evaluate(() => JSON.parse(localStorage.getItem("word-search-progress-v1")));
+  expect(progress).toMatchObject({ timerExpired: true, elapsedSeconds: 300, timerRemainingMs: 0 });
+  await page.reload();
+  await startStudentSession(page);
   await expect(page.locator("#send-results-button")).toBeVisible();
   await page.locator("#send-results-button").click();
   await page.locator("#student-nom-input").fill("Pupil");
   await page.locator("#student-name-modal button[type=submit]").click();
   const opened = await page.evaluate(() => window.__opened);
-  expect(decodeURIComponent(opened[0])).toContain("entry.3=0/4");
+  expect(new URL(opened[0]).searchParams.get("entry.3")).toBe("0/4 · 05:00 · 0 pistes");
+});
+
+test("reopening an expired result saved by an older release repairs its elapsed time", async ({ page }) => {
+  await installPausedClock(page);
+  await generatePuzzle(page, { size: "8", timer: "300" });
+  await startStudentSession(page);
+  const progress = await page.evaluate(() => JSON.parse(localStorage.getItem("word-search-progress-v1")));
+  await page.addInitScript(record => localStorage.setItem("word-search-progress-v1", JSON.stringify(record)), {
+    ...progress, timerSecondsLeft: 0, timerRemainingMs: 0, timerExpired: true, elapsedSeconds: 480,
+  });
+  await page.reload();
+  await startStudentSession(page);
+  await expect(page.locator("#completion-message")).toBeVisible();
+  const restored = await page.evaluate(() => JSON.parse(localStorage.getItem("word-search-progress-v1")));
+  expect(restored).toMatchObject({ timerExpired: true, elapsedSeconds: 300, foundWordIds: [] });
 });

@@ -3006,9 +3006,30 @@ body[data-tab="student"] .panel {
   min-width: 0;
 }
 
-.grid-container {
+.grid-with-definition {
   grid-area: grid;
   min-width: 0;
+}
+
+.grid-container {
+  min-width: 0;
+  margin-inline: auto;
+}
+
+.grid-definition {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+  margin: 0;
+  padding: 0.6rem 0.85rem;
+  color: var(--ink-strong);
+  background: var(--panel);
+  border-inline-start: 3px solid var(--teal-strong);
+  overflow-wrap: anywhere;
+}
+
+.grid-definition:not([hidden]) + .grid-container .grid-cell {
+  scroll-margin-block-start: calc(var(--definition-height, 0px) + 5px);
 }
 
 .grid-container::before {
@@ -3629,5 +3650,6 @@ html:fullscreen body[data-tab="student"] .main-tabs {
 
 @media print {
   .active-hint,
+  .grid-definition,
   .appearance-picker { display: none !important; }
 }

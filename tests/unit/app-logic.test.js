@@ -169,9 +169,11 @@ test("sanitizeStoredSample returns null for missing title", () => {
   assert.equal(sanitizeStoredSample({ words: "sol\nluna\nmar" }), null);
 });
 
-test("sanitizeStoredSample returns null for fewer than 3 valid words", () => {
-  assert.equal(sanitizeStoredSample({ title: "Test", words: "sol\nluna" }), null);
-  assert.equal(sanitizeStoredSample({ title: "Test", words: "so\nlu" }), null);
+test("saved examples need two distinct valid words", () => {
+  for (const words of ["", "sol", "sol\nSOL", "a\nsol"]) {
+    assert.equal(sanitizeStoredSample({ title: "Test", words }), null);
+  }
+  assert.equal(sanitizeStoredSample({ title: "Test", words: "so\nlu" }).words, "so\nlu");
 });
 
 test("sanitizeStoredSample sanitizes a valid sample", () => {
@@ -281,6 +283,24 @@ test("mergeSamples with empty existing just adds incoming", () => {
   assert.equal(merged[1].title, "Beta");
 });
 
+test("colliding example IDs preserve existing titles and reserved IDs across repeated imports", () => {
+  const birds = { id: "unit", title: "Aves", words: "pato\noca" };
+  const sea = { id: "unit", title: "Mar", words: "pez\nsal" };
+  const space = { id: "unit-2", title: "Cielo", words: "sol\nluna" };
+  const imported = mergeSamples([birds], [sea, space], "es");
+  assert.equal(new Set(imported.map(sample => sample.id)).size, 3);
+  assert.equal(imported.find(sample => sample.title === birds.title).id, birds.id);
+  assert.equal(imported.find(sample => sample.title === space.title).id, space.id);
+  assert.equal(sea.id, birds.id);
+  assert.deepEqual(mergeSamples(imported, [sea, space], "es"), imported);
+  // Reading an old library twice must repair the same records the same way.
+  assert.deepEqual(mergeSamples([], [birds, sea, space], "es"), imported);
+  const replacement = { ...sea, title: "MAR", words: "barco\nvela" };
+  const updated = mergeSamples(imported, [replacement], "es").find(sample => sample.title === "MAR");
+  assert.equal(updated.id, imported.find(sample => sample.title === sea.title).id);
+  assert.equal(updated.words, replacement.words);
+});
+
 test("mergeSamples with empty incoming returns existing", () => {
   const existing = [
     { id: "x", title: "Test", words: "sol\nluna\nmar", difficulty: "easy", size: "auto", timerDuration: 0, hintsAllowed: 3, formTemplate: "" },
@@ -347,12 +367,21 @@ test("shareUrlWithFallback falls back to prompt when share and clipboard fail", 
     writeText: async () => {
       throw new Error("clipboard unavailable");
     },
-    prompt: (message, value) => calls.push({ message, value }),
+    prompt: (message, value) => {
+      calls.push({ message, value });
+      return value;
+    },
     promptMessage: "Share",
   });
 
   assert.equal(result, "prompted");
   assert.deepEqual(calls, [{ message: "Share", value: "https://example.com/?p=abc" }]);
+});
+
+test("manual sharing distinguishes cancelling the prompt from accepting its text", async () => {
+  const url = "https://example.com/#p=abc";
+  assert.equal(await shareUrlWithFallback({ url, prompt: () => null }), "cancelled");
+  assert.equal(await shareUrlWithFallback({ url, prompt: () => "" }), "prompted");
 });
 
 // ── parseFormEntries / buildFormSubmitUrl (also tested in core, re-check) ───

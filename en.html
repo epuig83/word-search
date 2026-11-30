@@ -140,6 +140,7 @@
             <p id="offline-update" class="offline-update" role="status" hidden></p>
             <button id="offline-retry" type="button" class="ghost-button" data-t="offline_check" hidden>Check again</button>
           </div>
+          <form id="library-search-form" hidden></form>
           <form id="generator-form" class="generator-form" novalidate>
             <div class="field sample-field">
               <label for="sample-select" data-t="field_sample">Guided example</label>
@@ -223,7 +224,7 @@
               <details class="vocabulary-library">
                 <summary class="teacher-tools-summary" data-t="lib_title">Word Library</summary>
                 <div class="library-content">
-                  <input type="text" id="lib-search" placeholder="Search…" aria-label="Search the word library" data-t="lib_search_placeholder">
+                  <input type="text" id="lib-search" form="library-search-form" enterkeyhint="search" aria-controls="lib-results" placeholder="Search…" aria-label="Search the word library" data-t="lib_search_placeholder">
                   <div class="library-categories" id="lib-categories"></div>
                   <div class="library-results" id="lib-results"></div>
                 </div>
@@ -461,21 +462,24 @@
 
                   <p id="word-definitions-help" class="word-definitions-help" data-t="word_definitions_help" hidden>Tap the words with a book to find out what they mean.</p>
                 </aside>
-                <div id="grid-container" class="grid-container">
-                  <div id="puzzle-grid" class="puzzle-grid" role="grid" aria-describedby="board-instructions"></div>
+                <div class="grid-with-definition">
+                  <p id="grid-definition" class="grid-definition" hidden></p>
+                  <div id="grid-container" class="grid-container">
+                    <div id="puzzle-grid" class="puzzle-grid" role="grid" aria-describedby="board-instructions grid-definition"></div>
 
-                  <canvas id="celebration-canvas" class="celebration-canvas" aria-hidden="true"></canvas>
+                    <canvas id="celebration-canvas" class="celebration-canvas" aria-hidden="true"></canvas>
 
-                  <div id="completion-message" class="completion-message" role="region" hidden tabindex="-1" aria-labelledby="completion-message-title" aria-live="polite">
-                    <div class="completion-card">
-                      <p id="completion-message-title" class="completion-message-title" data-t="completion_msg">🎉 Great job! You have completed the exercise.</p>
-                      <p id="completion-note" class="completion-note" data-t="completion_note">You can look at the puzzle again or play once more.</p>
-                      <p id="completion-review-note" class="completion-note" data-t="review_invitation" hidden>You can review what the words mean.</p>
-                      <p id="completion-time" class="completion-note" hidden></p>
-                      <button type="button" id="send-results-button" class="primary-button completion-message-button" data-t="btn_send_results" hidden>Send results</button>
-                      <button type="button" id="play-again-button" class="ghost-button completion-message-button" data-t="btn_play_again" hidden>Repeat this puzzle</button>
-                      <button type="button" id="review-words-button" class="ghost-button completion-message-button" data-t="review_words" hidden>Review words</button>
-                      <button type="button" id="view-board-button" class="ghost-button completion-message-button" data-t="btn_view_board" hidden>View the puzzle</button>
+                    <div id="completion-message" class="completion-message" role="region" hidden tabindex="-1" aria-labelledby="completion-message-title" aria-live="polite">
+                      <div class="completion-card">
+                        <p id="completion-message-title" class="completion-message-title" data-t="completion_msg">🎉 Great job! You have completed the exercise.</p>
+                        <p id="completion-note" class="completion-note" data-t="completion_note">You can look at the puzzle again or play once more.</p>
+                        <p id="completion-review-note" class="completion-note" data-t="review_invitation" hidden>You can review what the words mean.</p>
+                        <p id="completion-time" class="completion-note" hidden></p>
+                        <button type="button" id="send-results-button" class="primary-button completion-message-button" data-t="btn_send_results" hidden>Send results</button>
+                        <button type="button" id="play-again-button" class="ghost-button completion-message-button" data-t="btn_play_again" hidden>Repeat this puzzle</button>
+                        <button type="button" id="review-words-button" class="ghost-button completion-message-button" data-t="review_words" hidden>Review words</button>
+                        <button type="button" id="view-board-button" class="ghost-button completion-message-button" data-t="btn_view_board" hidden>View the puzzle</button>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -571,6 +575,7 @@
         <p id="word-definition-hint-note" class="sample-note" hidden></p>
         <div class="confirm-modal-actions">
           <button type="button" id="word-review-next" class="primary-button" data-t="review_next" hidden>Next word</button>
+          <button type="button" id="word-definition-search" class="primary-button" data-t="word_definition_search" hidden>Find on the board</button>
           <button type="button" id="word-definition-listen" class="ghost-button" hidden>
             <svg class="ui-icon" aria-hidden="true"><use href="#icon-speaker"></use></svg>
             <span data-t="word_definition_listen">Listen</span>

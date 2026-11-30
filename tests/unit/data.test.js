@@ -89,6 +89,15 @@ test("definitions are frozen for every language", () => {
   }
 });
 
+test("built-in definitions never give the answer as a whole word", () => {
+  for (const lang of LANGS) {
+    for (const [answer, definition] of Object.entries(data.definitions[lang])) {
+      const words = definition.normalize("NFC").match(/\p{L}+(?:·\p{L}+)*/gu) || [];
+      assert.ok(!words.some(word => core.normalizeWord(word) === answer), `${lang}: ${answer} appears in "${definition}"`);
+    }
+  }
+});
+
 test("every internal vocabulary and built-in sample word has a definition", () => {
   for (const lang of LANGS) {
     const internalWords = new Set([

@@ -14,11 +14,13 @@
     sampleLangs,
     allCategoryId,
     maxGridSize,
+    minSampleWords,
     parseWords,
     serializeWords,
     splitWordEntries,
     getDefinitionOverflows,
     readActivityVocabulary,
+    generatePuzzle,
     maxDefinitionLength,
     normalizeWord,
     normalizeSampleTitle,
@@ -60,9 +62,9 @@
         return null;
       }
 
-      const { words } = readActivityVocabulary();
+      const { words, sourceLang } = readActivityVocabulary();
       if (!validateDefinitions(words)) return null;
-      if (words.length < 3) {
+      if (words.length < minSampleWords) {
         setSampleStatus(getTranslations().msg_sample_requires_words, "error");
         return null;
       }
@@ -71,6 +73,7 @@
         id: generateSampleId(),
         title,
         words: serializeWords(words),
+        sourceLang,
         difficulty: dom.difficultyInput.value,
         size: dom.sizeInput.value,
         timerDuration: Number(dom.timerInput?.value) || 0,
@@ -350,9 +353,7 @@
         if (!replace) return;
       }
       const current = state.customSamples[lang];
-      // An import may have reused the deleted ID for a different example.
-      const reusedId = current.some(item => item.id === sample.id && !sameTitle(item));
-      const restored = mergeSamples(current, [reusedId ? { ...sample, id: generateSampleId() } : sample], lang);
+      const restored = mergeSamples(current, [sample], lang);
       state.customSamples[lang] = restored;
       if (!persistCustomSamples()) {
         state.customSamples[lang] = current;
@@ -385,11 +386,7 @@
         syncFormTemplateFeedback();
       }
       syncWordsUi();
-      if (typeof dom.form.requestSubmit === "function") {
-        dom.form.requestSubmit(dom.generateButton || undefined);
-      } else {
-        dom.form.dispatchEvent(new Event("submit"));
-      }
+      await generatePuzzle({ sampleLang: sample.sourceLang || state.lang });
     }
 
     function appendLibraryWord(word) {
@@ -633,7 +630,17 @@
         dom.wordsInput.focus();
       });
 
-      dom.libSearch.addEventListener("input", debounce(() => renderLibrary(), 150));
+      let searchTimer;
+      dom.libSearch.addEventListener("input", () => {
+        clearTimeout(searchTimer);
+        searchTimer = setTimeout(renderLibrary, 150);
+      });
+      dom.libSearch.form.addEventListener("submit", event => {
+        event.preventDefault();
+        clearTimeout(searchTimer);
+        renderLibrary();
+        dom.libResults.querySelector("button:enabled")?.focus();
+      });
       dom.libCategories.addEventListener("keydown", handleRovingKeys);
       dom.libResults.addEventListener("keydown", handleRovingKeys);
       // Native input/change events already notify the form synchronously. This

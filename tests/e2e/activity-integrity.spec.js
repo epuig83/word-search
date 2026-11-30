@@ -11,12 +11,16 @@ test.beforeEach(async ({ page }) => {
 });
 
 for (const lang of ["ca", "es", "en"]) {
-  test(`${lang} examples retain teacher definitions through export, reload and import`, async ({ page, browser }) => {
-    const words = "sol: Una estrella, amb llum.\nluna: Mi satélite.\nsea: Salt water.";
+  test(`${lang} two-word examples retain teacher definitions through export, reload and import`, async ({ page, browser }) => {
+    const words = "sol: Una estrella, amb llum.\nluna: Mi satélite.";
     await page.goto(`/${lang === "ca" ? "index" : lang}.html`);
     await page.locator("#title-input").fill("Definitions");
-    await page.locator("#words-input").fill(words);
     await page.locator("#save-sample-button").evaluate(button => { button.closest("details").open = true; });
+    await page.locator("#words-input").fill("sol\nSOL");
+    await page.locator("#save-sample-button").click();
+    await expect(page.locator("#sample-status")).toContainText("2");
+    await expect(page.locator("#sample-select option[value^='custom:']")).toHaveCount(0);
+    await page.locator("#words-input").fill(words);
     await page.locator("#save-sample-button").click();
     const downloadPromise = page.waitForEvent("download");
     await page.locator("#export-samples-button").click();
@@ -77,6 +81,57 @@ test("an oversized activity keeps the draft and the previously reviewed board", 
   await expect(page.locator("#teacher-pending-changes")).toBeVisible();
 });
 
+for (const definitionMode of [false, true]) {
+  const mode = definitionMode ? "definitions" : "words";
+  test(`native printing with pending ${mode} shows only the notice until the activity is ready`, async ({ page, browserName }, testInfo) => {
+    await page.goto("/es.html");
+    const title = page.locator("#title-input");
+    const words = page.locator("#words-input");
+    await title.fill("El cielo");
+    await words.fill("sol\nluna");
+    await page.locator("#definition-mode").setChecked(definitionMode);
+    await page.locator("#generate-button").click();
+    await expect(page.locator("#teacher-ready-topic")).toHaveText("El cielo");
+    const originalKey = await page.evaluate(() => JSON.parse(localStorage.getItem("word-search-activity-v1")).key);
+    const seaWords = "barco\npez: Animal con branquias.";
+    await title.fill("El mar");
+    await words.fill(seaWords);
+    const notice = await page.locator("#teacher-pending-changes").textContent();
+    if (browserName === "chromium") {
+      // page.pdf dispatches the native print events itself, like Chrome's print menu.
+      const pdf = await page.pdf({ path: testInfo.outputPath(`pending-${mode}.pdf`), format: "A4", preferCSSPageSize: true });
+      expect((pdf.toString("latin1").match(/\/Type\s*\/Page\b/g) || []).length).toBe(1);
+    }
+
+    await words.focus();
+    await page.evaluate(() => window.dispatchEvent(new Event("beforeprint")));
+    await expect(words).toBeFocused();
+    await page.emulateMedia({ media: "print" });
+    await expect(page.locator("body")).toHaveText(notice, { useInnerText: true });
+    await expect(page.locator("#puzzle-grid")).toBeHidden();
+    await page.evaluate(() => window.dispatchEvent(new Event("afterprint")));
+    await page.emulateMedia({ media: "screen" });
+    await expect(title).toHaveValue("El mar");
+    await expect(words).toHaveValue(seaWords);
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem("word-search-activity-v1")).key)).toBe(originalKey);
+
+    // Both reverting the draft and creating a replacement make native printing available.
+    for (const [topic, entries] of [["El cielo", "sol\nluna"], ["El mar", seaWords]]) {
+      await title.fill(topic);
+      await words.fill(entries);
+      if (topic === "El mar") await page.locator("#generate-button").click();
+      await expect(page.locator("#teacher-print-button")).toBeEnabled();
+      await page.evaluate(() => window.dispatchEvent(new Event("beforeprint")));
+      await page.emulateMedia({ media: "print" });
+      const printedTitle = page.locator(definitionMode ? "#variant-print-root .variant-title" : "#board-title");
+      await expect(printedTitle).toBeVisible();
+      await expect(printedTitle).toContainText(topic);
+      await page.evaluate(() => window.dispatchEvent(new Event("afterprint")));
+      await page.emulateMedia({ media: "screen" });
+    }
+  });
+}
+
 for (const oldFirst of [true, false]) {
   test(`stale drafts cannot overwrite newer edits when the old tab closes ${oldFirst ? "first" : "last"}`, async ({ page, context }) => {
     await page.goto("/es.html");
@@ -121,13 +176,47 @@ test("a stale pupil tab pauses, preserves newer progress and can explicitly load
   await newer.close();
 });
 
-test("content keeps its source language after changing the interface, including print sheets", async ({ page }) => {
+test("reloading a local Spanish board keeps the Catalan interface and shared links keep their own language", async ({ page }) => {
+  await page.goto("/es.html");
+  await page.locator("#title-input").fill("El cielo");
+  await page.locator("#words-input").fill("sol\nluna");
+  await page.locator("#generate-button").click();
+  await page.locator('[data-lang="ca"]').click();
+  await page.locator("#teacher-open-student-button").click();
+  await startStudentSession(page);
+  const key = await page.evaluate(() => JSON.parse(localStorage.getItem("word-search-activity-v1")).key);
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("lang", "ca");
+  await expect(page.locator("#tab-student")).toHaveAccessibleName("Zona de l'alumnat");
+  await expect(page).toHaveURL(/\/$/);
+  await startStudentSession(page);
+  await page.getByRole("button", { name: "luna", exact: true }).click();
+  await expect(page.locator("#word-definition-text")).toHaveAttribute("lang", "es");
+  await expect(page.locator("#word-definition-text")).toHaveText("Satélite que gira alrededor de la Tierra.");
+
+  await page.goto(`/index.html#p=${encodeURIComponent(key)}`);
+  await expect(page.locator("html")).toHaveAttribute("lang", "es");
+  expect(await page.evaluate(() => localStorage.getItem("word-search-lang-v1"))).toBe("ca");
+  await page.goto("/");
+  await expect(page.locator("html")).toHaveAttribute("lang", "ca");
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("word-search-activity-v1")).key)).toBe(key);
+});
+
+test("regenerating after a language switch keeps the vocabulary, dictionary and print language", async ({ page }) => {
   await page.goto("/es.html");
   await page.locator("#title-input").fill("Ciencias");
   await page.locator("#words-input").fill("sol: Estrella propia\nluna\nmar");
   await page.locator("#generate-button").click();
   await expect(page.locator("#teacher-ready-card")).toBeVisible();
   await page.locator('[data-lang="en"]').click();
+  await page.locator("#advanced-settings-details summary").click();
+  await page.locator("#size-input").selectOption("10");
+  await page.reload();
+  await expect(page.locator("#teacher-pending-changes")).toBeVisible();
+  await page.locator("#generate-button").click();
+  await expect(page.locator("#teacher-preview-grid .teacher-preview-cell")).toHaveCount(100);
+  const key = await page.evaluate(() => JSON.parse(localStorage.getItem("word-search-activity-v1")).key);
+  expect(core.decodePuzzleConfig(key).lang).toBe("es");
   await page.locator("#teacher-open-student-button").click();
   await startStudentSession(page);
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
@@ -135,6 +224,9 @@ test("content keeps its source language after changing the interface, including 
   await page.getByRole("button", { name: "sol", exact: true }).click();
   await expect(page.locator("#word-definition-text")).toHaveAttribute("lang", "es");
   await expect(page.locator("#word-definition-title")).toHaveAttribute("lang", "es");
+  await page.locator("#word-definition-close").click();
+  await page.getByRole("button", { name: "luna", exact: true }).click();
+  await expect(page.locator("#word-definition-text")).toHaveText("Satélite que gira alrededor de la Tierra.");
   await page.locator("#word-definition-close").click();
   await page.locator("#hint-button").click();
   await expect(page.locator("#hint-word-select option").first()).toHaveAttribute("lang", "es");
@@ -144,6 +236,50 @@ test("content keeps its source language after changing the interface, including 
   await page.locator("#teacher-print-button").click();
   await expect(page.locator("#variant-print-root .variant-words")).toHaveAttribute("lang", "es");
   await expect(page.locator("#variant-print-root .variant-title")).toHaveAttribute("lang", "es");
+});
+
+test("changing play mode keeps the vocabulary language and replacing its words uses the current language", async ({ page }) => {
+  await page.goto("/es.html");
+  const words = page.locator("#words-input");
+  const create = page.locator("#generate-button");
+  const preview = page.locator("#teacher-preview-words");
+  await page.locator("#title-input").fill("El cielo");
+  await words.fill("sol\nluna");
+  await create.click();
+  await page.locator('[data-lang="en"]').click();
+  await page.locator("#definition-mode").check();
+  await create.click();
+  await expect(preview).toHaveAttribute("lang", "es");
+  await expect(preview.locator("li").last()).toHaveText("Satélite que gira alrededor de la Tierra.");
+  await words.fill("sun\nmoon");
+  await create.click();
+  await expect(preview).toHaveAttribute("lang", "en");
+  await expect(preview.locator("li").last()).toHaveText("The natural satellite that goes around Earth.");
+});
+
+test("saved examples keep their own language when another example has identical words", async ({ page }) => {
+  const words = "sol\nmar";
+  await page.goto("/es.html");
+  await page.locator("#title-input").fill("En castellano");
+  await page.locator("#words-input").fill(words);
+  await page.locator("#generate-button").click();
+  await page.locator('[data-lang="ca"]').click();
+  await page.locator(".sample-management summary").click();
+  await page.locator("#save-sample-button").click();
+  const select = page.locator("#sample-select");
+  await expect(select).toHaveValue(/^custom:/);
+  const saved = await select.inputValue();
+  await page.reload();
+  await page.locator("#import-samples-input").setInputFiles({
+    name: "exemples.json", mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({ ca: [{ id: "catalan", title: "En català", words }] })),
+  });
+  for (const [value, lang] of [["custom:catalan", "ca"], [saved, "es"]]) {
+    await select.selectOption(value);
+    await page.locator("#load-sample-button").click();
+    await page.locator("#confirm-modal-confirm").click();
+    await expect(page.locator("#teacher-preview-words")).toHaveAttribute("lang", lang);
+  }
 });
 
 test("generation exposes its busy state and commits only one completed activity", async ({ page }) => {

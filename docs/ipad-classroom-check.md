@@ -29,6 +29,8 @@ Use a disposable activity so existing classroom work is not replaced. Allow abou
 
 For the pupil observation, enable **Play from definitions** with six familiar words. Let the pupil read a definition and ask for help unaided. Observe whether they find **Hint for this word** and can continue from the marked letter. After they finish, check whether **Review words** starts with a word for which they asked for the direction.
 
+Try a second activity with hints switched off. After reading a clue, tap **Find on the board**. Check in both orientations that the definition stays readable while the pupil selects letters in the first and last rows. On a timed definition activity, let the time run out with some words still to find and check that **Review words** shows their answers.
+
 Record each step independently; a pending or unavailable hardware check remains pending after automated tests pass.
 
 For an issue, record the numbered step, expected behaviour, observed behaviour and whether it repeats. A screenshot without pupil information is useful. Do not mark the physical check passed based on automated WebKit results.

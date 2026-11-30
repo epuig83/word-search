@@ -111,13 +111,13 @@
     }
   }
 
-  function loadLang(storage) {
+  function loadLang(storage, fallback = DEFAULT_LANG) {
     try {
       const storageImpl = storage || globalThis.localStorage;
       const stored = storageImpl.getItem(LANG_STORAGE_KEY);
-      return LANGS.includes(stored) ? stored : DEFAULT_LANG;
+      return LANGS.includes(stored) ? stored : fallback;
     } catch {
-      return DEFAULT_LANG;
+      return fallback;
     }
   }
 

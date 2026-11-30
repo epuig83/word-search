@@ -5,7 +5,7 @@ Small dependency-free web app for creating word search activities for primary sc
 ## Usage
 
 1. Open `index.html` in the laptop browser.
-2. Enter a topic and a list of words. The vocabulary library starts folded on phones and can be opened to add words.
+2. Enter a topic and a list of words. The vocabulary library starts folded on phones. In its search field, press Enter to focus the first available result, then Enter again to add it.
 3. Click `Create and review activity`, check the `Activity ready` summary, then open the student area, share, or print.
 4. Students can solve the puzzle with mouse, touch, or keyboard (`arrow keys` + `Enter`; `H` opens the hint picker while focus is inside the grid).
 5. On phones, the timer, pause, and hint controls have their own row above the word list.
@@ -32,7 +32,7 @@ Select **Play from definitions** below the word list to let pupils work out each
 ## Teacher-Saved Examples
 
 - `Save` does not write back to `data.js`.
-- Custom examples are stored in the laptop browser with `localStorage`.
+- You can save an example with two or more distinct words. Custom examples are stored in the laptop browser with `localStorage`.
 - That means they stay available after refreshing the page on the same computer.
 - To move them to another laptop, use `Export JSON` and `Import JSON`. The backup includes the prefilled Google Forms examples saved by the teacher.
 - Titles retain numbers, punctuation, accents and word boundaries: `Tema 1` and `Tema 2` are separate examples. Equivalent titles ignore case and extra spaces; replacing one keeps its existing identifier. If a new example uses a deleted title, Undo lets the teacher choose which version to keep.
@@ -42,11 +42,14 @@ Select **Play from definitions** below the word list to let pupils work out each
 
 - The creation form saves edits automatically in this browser. If a pupil opens a shared board while the teacher has an unfinished draft, returning through the normal app address restores the draft when the teacher opens the panel. Reloading restores the last activity with its exact board, timer, progress, and hint usage; student names are not saved.
 - The browser keeps one current activity. If another tab changes the draft, activity, pupil progress or saved examples, an older tab pauses and offers **Load the saved work**. Its content stays in memory until that action replaces it; closing it cannot overwrite the newer work. The check also runs before writes and resets, including an import already being read or a pending example deletion when a tab closes.
-- Editing a generated activity shows a pending-changes message and disables opening, sharing, and printing until it is generated again. Reverting the edits re-enables the actions.
+- Editing a generated activity shows a pending-changes message and disables opening, sharing, and printing. The browser's own print command shows the same notice. Creating the edited activity or reverting the edits makes the worksheet available again.
+- Local activities reopen in the chosen interface language. The vocabulary keeps its original dictionary and pronunciation language when you change the size or play mode. Saved examples retain that language too.
 - A saved game offers **Continue** or **New pupil: start fresh**. Starting fresh keeps the same puzzle and resets the score, timer, hints, and any result-submission name. Completed and expired games can also be reviewed or restarted.
+- In **Play from definitions**, open a clue and choose **Find on the board**. The definition stays above the grid, and the keyboard returns to the current cell. This action is free and works with hints switched off. Continuing a saved game restores the chosen definition.
 - Pupils can choose a word from the hint picker or use **Hint for this word** while reading its definition. The first hint marks the starting letter and takes keyboard focus there. Pupils can then ask for the direction. Each new step costs one hint when hints are limited. Reopening a definition and asking again shows the furthest step already seen for that word for free.
 - Continuing a saved game restores the visible clue. It stays beside the board until its word is found, another clue is chosen, or the pupil hides it. The direction can be requested there immediately, without reopening the picker.
 - Definitions and the hint picker suspend both the countdown and play-time stopwatch. Closing them resumes an active game, preserves a manual pause, and never restarts a finished game.
+- **Show solution** in the pupil area also pauses both clocks. Teachers can inspect the letters and definitions while the score and hints stay fixed. Hiding the answer key resumes play if it was running. Returning from the teacher panel restores keyboard focus to the pupil's last cell in an active game.
 - The `Activity ready` card sits directly below the creation form and receives focus after a successful creation or example load. Its actions lead to the student area, sharing, and printing.
 - Its read-only preview shows the exact generated board and word list, with an optional solution. Reviewing it does not start or reset a pupil's game; pending edits hide the old preview until regeneration.
 - Shared links rebuild the exact same puzzle when opened. New links keep the activity in a `#p=` fragment, which is not sent to the hosting server; large activities can open on a pupil's first visit without exceeding its request-URL limit. Existing `?p=` links still load. If both forms are present, the fragment takes precedence.
@@ -61,7 +64,7 @@ Select **Play from definitions** below the word list to let pupils work out each
 - **Full screen** in the pupil area hides the tabs so the board fills the projector.
 - On phones, the word list appears above the grid and the activity actions below it.
 - Tablets up to 1024px also place the words above the board, leaving room for larger cells. Colours live in a compact disclosure; contrast and full screen remain directly available.
-- Found-word tiles remain fully clickable for definitions. At the end, **Review words** offers up to two words. Words for which the pupil asked for the direction come first, followed by those for which they asked for the first letter. Ties follow the original word list. **Repeat this puzzle** resets progress on the same board.
+- Found-word tiles remain fully clickable for definitions. At the end, **Review words** offers up to two words. When a definition activity runs out of time, pupils can review answers to clues they missed, even with zero words found. Within the review, words for which the pupil asked for the direction come first, followed by those for which they asked for the first letter. Ties follow the original word list. **Repeat this puzzle** resets progress on the same board.
 - Printable worksheets include the word list and a short vocabulary follow-up. Teachers can also print an answer key.
 - New Google Forms activities require separate questions for first name, surname, result and topic, in that order. The teacher keeps the prefilled examples locally. Shared links contain the form address and empty question fields. Older links with three questions can still send the score. With fewer than three, the pupil can play and the send action stays hidden. When a form is configured, students are asked for a name or alias only when they press `Send results`, and see which data will be submitted; surnames are optional and the dialog can be dismissed. The result field reads `found/total · play time · clues used` (for example `8/8 · 04:12 · 2 hints`), and pupils are reminded to press Submit in the form that opens. Play time is also shown on untimed boards.
 - The teacher PIN is a local classroom lock stored in the browser on that laptop; it is not server-backed authentication.

@@ -47,6 +47,38 @@ test("a tap on the board sends no click to whatever appears under the finger", a
   expect(await page.evaluate(() => window.__clicks)).toEqual([]);
 });
 
+test("an iPad pupil takes a definition to the grid by touch with hints switched off", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/es.html");
+  await page.locator("#title-input").fill("Frutas");
+  await page.locator("#words-input").fill("naranja\nmembrillo\npera\nmanzana\nplátano\nfresa\nkiwi\ncereza\nmelón\nuva\ngranada\ncastaña");
+  await page.getByRole("checkbox", { name: "Jugar por definiciones" }).tap();
+  await page.locator("#advanced-settings-details summary").tap();
+  await page.locator("#size-input").selectOption("12");
+  await page.locator("#hints-input").selectOption("0");
+  await page.locator("#generate-button").tap();
+  await page.locator("#teacher-open-student-button").tap();
+  await page.locator("#student-start-button").tap();
+  const caption = page.locator("#grid-definition");
+  const cells = page.locator("#puzzle-grid .grid-cell");
+  for (const [index, viewport] of [{ width: 810, height: 1080 }, { width: 1080, height: 810 }].entries()) {
+    await page.setViewportSize(viewport);
+    const clue = page.locator("#word-list button").nth(index);
+    const text = await clue.innerText();
+    await clue.tap();
+    await page.getByRole("button", { name: "Buscar en el tablero" }).tap();
+    await expect(caption).toHaveText(text);
+    await expect(caption).toBeInViewport({ ratio: 1 });
+    await expect(cells.first()).toBeFocused();
+    await expect(cells.first()).toBeInViewport({ ratio: 1 });
+    await expect(cells.last()).toBeInViewport({ ratio: 1 });
+    await expect(page.locator(".grid-cell.is-hint")).toHaveCount(0);
+  }
+  await cells.last().tap();
+  await expect(cells.last()).toHaveClass(/is-anchor/);
+  await expect(caption).toBeInViewport({ ratio: 1 });
+});
+
 test("an iPad pupil can ask for a hint from a definition and review the most-assisted words after reloading", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/es.html");

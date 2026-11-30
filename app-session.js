@@ -22,7 +22,7 @@
     focusStudentStartButton,
     focusGridCell,
     setFocusedCell,
-    stopTimer,
+    suspendPlayForTeacher,
     startTimer,
     clearSelection,
     render,
@@ -65,9 +65,10 @@
     function setTab(tab) {
       if (tab === "student" && !canOpenStudent()) return;
       closeWordDefinitionModal({ restoreFocus: false });
+      const enteringStudent = tab === "student" && state.activeTab !== tab;
       // The teacher opens the pupil area from low in a long panel; keeping that scroll
       // started pupils half a page down, with the title and timer out of view.
-      if (tab === "student" && state.activeTab !== "student") globalThis.scrollTo?.(0, 0);
+      if (enteringStudent) globalThis.scrollTo?.(0, 0);
       state.activeTab = tab;
       document.body.dataset.tab = tab;
       dom.tabTeacher.classList.toggle("is-active", tab === "teacher");
@@ -86,6 +87,20 @@
 
       state.mode = "student";
       if (dom.teacherTools) dom.teacherTools.open = false;
+      resumeStudentClock();
+      render();
+      updateHintButton();
+
+      if (shouldShowStudentStartOverlay()) {
+        focusStudentStartButton();
+      } else if (enteringStudent && state.studentSessionStarted) {
+        if (dom.completionMessage && !dom.completionMessage.hidden) focusResultAction();
+        else if (state.timerPaused) dom.pauseButton?.focus();
+        else focusGridCell(state.focusedCell, { reveal: true });
+      }
+    }
+
+    function resumeStudentClock() {
       if (
         state.puzzle &&
         state.studentSessionStarted &&
@@ -96,12 +111,10 @@
       ) {
         startTimer(state.timerSecondsLeft);
       }
-      render();
-      updateHintButton();
+    }
 
-      if (shouldShowStudentStartOverlay()) {
-        focusStudentStartButton();
-      }
+    function focusResultAction() {
+      (dom.sendResultsButton?.hidden === false ? dom.sendResultsButton : dom.playAgainButton)?.focus();
     }
 
     // The name is only ever needed to submit results, so it is asked for at that
@@ -141,13 +154,16 @@
 
         if (state.mode === "teacher") {
           state.mode = "student";
+          resumeStudentClock();
           render();
           return;
         }
 
         openPinModal(() => {
+          suspendPlayForTeacher();
           state.mode = "teacher";
           render();
+          onSessionChange();
         });
       });
 
@@ -186,7 +202,7 @@
       dom.viewResultButton?.addEventListener("click", () => {
         state.completionDismissed = false;
         render();
-        (dom.sendResultsButton?.hidden === false ? dom.sendResultsButton : dom.playAgainButton)?.focus();
+        focusResultAction();
       });
 
       dom.printButton.addEventListener("click", () => printCurrentPuzzle());
@@ -198,7 +214,7 @@
       dom.tabTeacher.addEventListener("click", () => {
         if (state.activeTab === "teacher") return;
         openPinModal(() => {
-          stopTimer();
+          suspendPlayForTeacher();
           setTab("teacher");
         });
       });

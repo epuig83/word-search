@@ -41,13 +41,15 @@ test("sanitizeCustomSampleCollection keeps only valid samples grouped by languag
       { title: "", words: "gos\ngat\nocell" },
     ],
     es: [
-      { title: "Corto", words: "sol\nlu" },
+      { title: "Corto", words: "sol\nlu", sourceLang: "ca" },
+      { title: "Repetido", words: "sol\nSOL" },
     ],
   });
 
   assert.equal(sanitized.ca.length, 1);
   assert.equal(sanitized.ca[0].title, "Animals");
-  assert.equal(sanitized.es.length, 0);
+  assert.equal(sanitized.es.length, 1);
+  assert.equal(sanitized.es[0].sourceLang, "ca");
   assert.deepEqual(sanitized.en, []);
 });
 

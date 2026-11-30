@@ -67,7 +67,7 @@
         ? rawSample.words
         : "";
     const parsed = parseWords(rawWords);
-    if (!title || parsed.words.length < 3) return null;
+    if (!title || parsed.words.length < core.MIN_SAMPLE_WORDS) return null;
 
     const difficulty = SAMPLE_DIFFICULTIES.has(rawSample.difficulty) ? rawSample.difficulty : "easy";
     const size = SAMPLE_SIZES.has(String(rawSample.size)) ? String(rawSample.size) : "auto";
@@ -80,6 +80,7 @@
       id: typeof rawSample.id === "string" && rawSample.id ? rawSample.id : generateSampleId(),
       title,
       words: serializeWords(parsed.words),
+      ...(core.SAMPLE_LANGS.includes(rawSample.sourceLang) && { sourceLang: rawSample.sourceLang }),
       difficulty,
       size,
       timerDuration,
@@ -101,7 +102,23 @@
       const previous = byTitle.get(key);
       byTitle.set(key, { ...sample, id: previous?.id || sample.id || generateSampleId() });
     });
-    return [...byTitle.values()].sort((left, right) => left.title.localeCompare(right.title, lang));
+    const samples = [...byTitle.values()];
+    const reservedIds = new Set(samples.map(sample => sample.id));
+    const seenIds = new Set();
+    let suffix = 2;
+    // Existing titles come first. Repair collisions deterministically so an older
+    // library also gets stable choices on reload, even before its next save.
+    const uniqueSamples = samples.map(sample => {
+      if (!seenIds.has(sample.id)) {
+        seenIds.add(sample.id);
+        return sample;
+      }
+      let id;
+      do { id = `${sample.id}-${suffix++}`; } while (reservedIds.has(id));
+      reservedIds.add(id);
+      return { ...sample, id };
+    });
+    return uniqueSamples.sort((left, right) => left.title.localeCompare(right.title, lang));
   }
 
   function readSharedPuzzleParam(url) {
@@ -140,8 +157,7 @@
     }
 
     if (typeof prompt === "function") {
-      prompt(promptMessage, url);
-      return "prompted";
+      return prompt(promptMessage, url) === null ? "cancelled" : "prompted";
     }
 
     return "unavailable";

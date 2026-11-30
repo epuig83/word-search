@@ -1,7 +1,7 @@
 const { test, expect } = require("@playwright/test");
 const core = require("../../core.js");
 const AxeBuilder = require("@axe-core/playwright").default;
-const { startStudentSession, solvePlacement, installPausedClock, unlockTeacherView, generatePuzzle, measureGridVisibility } = require("./helpers");
+const { startStudentSession, solvePlacement, installPausedClock, unlockTeacherView, openTeacherTools, generatePuzzle, measureGridVisibility } = require("./helpers");
 
 function activityPath(overrides = {}) {
   return `/es.html#p=${encodeURIComponent(core.encodePuzzleConfig({
@@ -87,6 +87,63 @@ test("manual pauses preserve fractional seconds through resume, reload and expir
   await expect(page.locator("#timer-display")).toHaveText("04:50");
   await page.clock.fastForward(290000);
   await expect(page.locator("#grid-container")).toHaveClass(/is-expired/);
+});
+
+for (const [scenario, timer, paused] of [["running", 300, false], ["paused", 300, true], ["untimed", 0, false]]) {
+  test(`the answer key preserves the score and clocks during ${scenario} play`, async ({ page }) => {
+    await installPausedClock(page);
+    await page.goto(activityPath({ timer }));
+    await startStudentSession(page);
+    await page.clock.runFor(4500);
+    await solvePlacement(page, SOL);
+    const pause = page.locator("#pause-button");
+    if (paused) await pause.click();
+    await openTeacherTools(page);
+    const toggle = page.locator("#solution-toggle-button");
+    await toggle.click();
+    await page.locator("#pin-input").fill("1234");
+    await page.locator("#pin-submit").click();
+    const grid = page.locator("#puzzle-grid");
+    await expect(grid).toHaveAttribute("aria-readonly", "true");
+    await expect(grid.locator(".is-solution")).toHaveCount(7);
+    await expect(page.locator("#hint-button")).toBeHidden();
+    await expect(pause).toBeHidden();
+    await page.clock.fastForward(480000);
+    await solvePlacement(page, LUNA);
+    for (const col of [0, 3]) await grid.locator(`[data-row="1"][data-col="${col}"]`).press("Enter");
+    await page.locator("#word-list button").last().click();
+    await expect(page.locator("#word-definition-text")).toHaveText("Satélite de la Tierra.");
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#progress-text")).toHaveText("1 / 2");
+    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("word-search-progress-v1")));
+    expect(saved).toMatchObject({ foundWordIds: ["SOL"], elapsedSeconds: 4.5, hintsRemaining: 3, timerExpired: false });
+    if (timer) await expect(page.locator("#timer-display")).toHaveText("04:56");
+    await toggle.click();
+    if (paused) {
+      await page.clock.runFor(2000);
+      await expect(pause).toHaveAttribute("aria-pressed", "true");
+      await expect(page.locator("#timer-display")).toHaveText("04:56");
+      await pause.click();
+    }
+    await page.clock.runFor(2500);
+    await solvePlacement(page, LUNA);
+    await expect(page.locator("#completion-time")).toHaveText("Tiempo: 00:07");
+  });
+}
+
+test("returning from the teacher panel restores keyboard navigation to the last cell", async ({ page }) => {
+  await page.goto(activityPath());
+  await startStudentSession(page);
+  const grid = page.locator("#puzzle-grid");
+  await grid.locator('[data-row="1"][data-col="3"]').press("ArrowRight");
+  const last = grid.locator('[data-row="1"][data-col="4"]');
+  await expect(last).toBeFocused();
+  await unlockTeacherView(page);
+  await page.locator("#teacher-open-student-button").press("Enter");
+  await expect(last).toBeFocused();
+  await expect(last).toBeInViewport();
+  await page.keyboard.press("ArrowRight");
+  await expect(grid.locator('[data-row="1"][data-col="5"]')).toBeFocused();
 });
 
 test("arrow keys keep the focused cell visible across a scrollable board", async ({ page }) => {

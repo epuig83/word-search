@@ -274,6 +274,59 @@ test("keyboard users keep their place in the word library", async ({ page }) => 
   await expect(page.locator("#lib-results .lib-word-chip:focus")).toHaveText(second);
 });
 
+test("Enter in the library focuses a result and preserves the pupil's board and progress", async ({ page }) => {
+  await page.goto(sharedPath());
+  await startStudentSession(page);
+  await solvePlacement(page, occurrence(0));
+  await expect(page.locator("#progress-text")).toHaveText("1 / 2");
+  await unlockTeacherView(page);
+  const savedKey = () => page.evaluate(() => JSON.parse(localStorage.getItem("word-search-activity-v1")).key);
+  const original = await savedKey();
+  const search = page.locator("#lib-search");
+  await page.clock.install();
+  await search.fill("gato");
+  await search.press("Enter");
+  await page.clock.runFor(250);
+  await expect(page.getByRole("button", { name: "gato", exact: true })).toBeFocused();
+  await expect(page.locator("#words-input")).toHaveValue("sol\nmar");
+
+  for (const query of ["sol", "zzzz"]) {
+    await search.fill(query);
+    await search.press("Enter");
+    await expect(search).toBeFocused();
+  }
+  expect(await savedKey()).toBe(original);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("word-search-progress-v1")).foundWordIds)).toEqual(["SOL"]);
+  await search.fill("gato");
+  await search.press("Enter");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#words-input")).toHaveValue("sol\nmar\ngato");
+  await expect(page.locator("#teacher-pending-changes")).toBeVisible();
+});
+
+test("regenerating an older board keeps its language and each distinct spelling in the teacher's list", async ({ page }) => {
+  const clues = ["Espai públic entre carrers.", "Làmina de metall."];
+  await page.goto(sharedPath({
+    lang: "ca", words: `plaça: ${clues[0]}\nplaca: ${clues[1]}`, definitionMode: true,
+    gridRows: ["PLACAXXX", ...Array(7).fill("XXXXXXXX")], placementPaths: ["0.0,0.1,0.2,0.3,0.4"],
+  }));
+  await startStudentSession(page);
+  // The v2 snapshot stored C for both spellings and placed just one word.
+  await expect(page.locator("#word-list button")).toHaveText([clues[0]]);
+  await unlockTeacherView(page);
+  await page.locator('[data-lang="en"]').click();
+  await page.locator("#advanced-settings-details summary").click();
+  await page.locator("#size-input").selectOption("10");
+  await page.locator("#generate-button").click();
+  const preview = page.locator("#teacher-preview-words");
+  await expect(preview).toHaveAttribute("lang", "ca");
+  await expect(preview.locator("li")).toHaveText(clues);
+  const key = await page.evaluate(() => JSON.parse(localStorage.getItem("word-search-activity-v1")).key);
+  const regenerated = core.decodePuzzleConfig(key);
+  expect(regenerated.version).toBe(3);
+  expect(core.parseWords(regenerated.words, regenerated.version).words.map(word => word.id)).toEqual(["PLAÇA", "PLACA"]);
+});
+
 test("open teacher sections show a minus marker and the form URL error is announced", async ({ page }) => {
   await page.goto("/index.html");
   const summary = page.locator("#form-config-details > summary");
@@ -744,6 +797,29 @@ test("importing examples asks before replacing ones with the same title", async 
   await input.setInputFiles(examplesFile([{ id: "b", title: "Tema 1", words: "pez\nrio\nsal", size: "8" }]));
   await page.locator("#confirm-modal-confirm").click();
   await expect.poll(async () => (await stored(page, "word-search-custom-samples-v1")).samples.es[0].words).toBe("pez\nrio\nsal");
+});
+
+test("two imported examples with the same ID load and delete by their selected title", async ({ page }) => {
+  await page.goto("/es.html");
+  const file = page.locator("#import-samples-input");
+  const select = page.locator("#sample-select");
+  const custom = select.locator('option[value^="custom:"]');
+  for (const [title, words] of [["Aves", "pato\noca"], ["Mar", "pez\nsal"]]) {
+    await file.setInputFiles(examplesFile([{ id: "unidad", title, words }]));
+    await expect(custom.filter({ hasText: title })).toHaveCount(1);
+  }
+  await page.reload();
+  await select.selectOption({ label: "Mar" });
+  await page.locator("#load-sample-button").click();
+  await expect(page.locator("#teacher-ready-topic")).toHaveText("Mar");
+  await expect(page.locator("#words-input")).toHaveValue("pez\nsal");
+  await page.locator(".sample-management summary").click();
+  await select.selectOption({ label: "Mar" });
+  await page.locator("#delete-sample-button").click();
+  await expect(custom).toHaveText(["Aves"]);
+  await page.reload();
+  await expect(custom).toHaveText(["Aves"]);
+  await expect(custom).toHaveAttribute("value", "custom:unidad");
 });
 
 test("deleting an example survives other saves, undo and a quick reload", async ({ page }) => {

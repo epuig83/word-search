@@ -1,18 +1,28 @@
 const { test, expect } = require("@playwright/test");
 const core = require("../../core.js");
-const { startStudentSession, solvePlacement, unlockTeacherView, waitForOfflineControl } = require("./helpers");
+const { installPausedClock, startStudentSession, solvePlacement, unlockTeacherView, waitForOfflineControl } = require("./helpers");
 
 const sunClue = "Estrella que nos da luz y calor.";
 const moonClue = "Satélite que gira alrededor de la Tierra.";
 
-function sharedActivity(firstClue = sunClue) {
+function sharedActivity({ firstClue = sunClue, ...settings } = {}) {
   const key = core.encodePuzzleConfig({
     title: "El cielo", words: `sol: ${firstClue}\nluna: ${moonClue}`, definitionMode: true,
     lang: "es", size: "8", difficulty: "easy", hints: 3, timer: 0,
     gridRows: ["SOLXXXXX", "LUNAXXXX", ...Array(6).fill("XXXXXXXX")],
     placementPaths: ["0.0,0.1,0.2", "1.0,1.1,1.2,1.3"],
+    ...settings,
   });
   return `/es.html#p=${encodeURIComponent(key)}`;
+}
+
+function installSpanishVoice() {
+  Object.defineProperty(window, "speechSynthesis", { configurable: true, value: {
+    getVoices: () => [{ lang: "es-ES", name: "Mónica", localService: true }],
+    speak(utterance) { window.spokenClue = utterance.text; },
+    cancel() {},
+  } });
+  window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
 }
 
 test.beforeEach(async ({ page }) => {
@@ -66,14 +76,7 @@ test("teachers can recover a definition draft, check missing clues and share the
 });
 
 test("reading, listening and both hint stages keep the answer hidden until it is found, including after reload", async ({ page }) => {
-  await page.addInitScript(() => {
-    Object.defineProperty(window, "speechSynthesis", { configurable: true, value: {
-      getVoices: () => [{ lang: "es-ES", name: "Mónica", localService: true }],
-      speak(utterance) { window.spokenClue = utterance.text; },
-      cancel() {},
-    } });
-    window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
-  });
+  await page.addInitScript(installSpanishVoice);
   await page.goto(sharedActivity());
   await expect(page.locator("#student-start-text")).toContainText("Lee una definición");
   await expect(page.locator("#selection-demo")).toBeHidden();
@@ -118,6 +121,114 @@ test("reading, listening and both hint stages keep the answer hidden until it is
   await expect(page.locator("#active-hint-clue")).toHaveAttribute("lang", "es");
   await expect(page.locator("#active-hint-clue")).toContainText(moonClue);
   await expect(page.locator("#active-hint-instruction")).toHaveText("The first letter is in row 2, column 1.");
+});
+
+for (const found of [0, 1]) {
+  test(`an expired definition activity at ${found}/2 reviews the missed words without changing the result`, async ({ page }) => {
+    await page.addInitScript(installSpanishVoice);
+    await installPausedClock(page);
+    await page.goto(sharedActivity({ timer: 300 }));
+    await startStudentSession(page);
+    if (found) await solvePlacement(page, { cells: [{ row: 0, col: 0 }, { row: 0, col: 2 }] });
+    await page.clock.fastForward(300_000);
+    await expect(page.locator("#completion-review-note")).toContainText("que te faltaron");
+    await page.reload();
+    await startStudentSession(page);
+    const savedResult = () => page.evaluate(() => localStorage.getItem("word-search-progress-v1"));
+    const before = await savedResult();
+    const review = page.getByRole("button", { name: "Repasar palabras" });
+    await review.press("Enter");
+    const pending = found ? [["luna", moonClue]] : [["sol", sunClue], ["luna", moonClue]];
+    for (const [index, [answer, clue]] of pending.entries()) {
+      await expect(page.locator("#word-definition-title")).toHaveText(answer);
+      await expect(page.locator("#word-definition-text")).toHaveText(clue);
+      await expect(page.locator("#word-review-progress")).toHaveText(`Palabra ${index + 1} de ${pending.length}`);
+      await expect(page.locator("#word-definition-found")).toBeHidden();
+      await expect(page.locator("#word-definition-search")).toBeHidden();
+      await page.locator("#word-definition-listen").click();
+      expect(await page.evaluate(() => window.spokenClue)).toBe(`${answer}. ${clue}`);
+      await page.locator("#word-review-next").click();
+    }
+    await expect(review).toBeFocused();
+    await expect(page.locator("#progress-text")).toHaveText(`${found} / 2`);
+    expect(await savedResult()).toBe(before);
+    await page.locator("#play-again-button").click();
+    await startStudentSession(page);
+    await expect(page.locator("#word-list button")).toHaveText([sunClue, moonClue]);
+  });
+}
+
+test("a pupil can go from a definition to the current cell with the keyboard and zero hints", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(sharedActivity({ hints: 0 }));
+  await startStudentSession(page);
+  const grid = page.getByRole("grid");
+  await grid.locator('[tabindex="0"]').press("ArrowRight");
+  const moon = page.getByRole("button", { name: moonClue, exact: true });
+  await moon.press("Enter");
+  const search = page.getByRole("button", { name: "Buscar en el tablero" });
+  await expect(search).toBeFocused();
+  await page.keyboard.press("Enter");
+  const caption = page.locator("#grid-definition");
+  await expect(caption).toHaveText(moonClue);
+  await expect(caption).toHaveAttribute("lang", "es");
+  await expect(caption).toBeInViewport({ ratio: 1 });
+  await expect(grid).toHaveAccessibleDescription(new RegExp(moonClue));
+  await expect(grid.locator('[data-row="0"][data-col="1"]')).toBeFocused();
+  await expect(grid.locator(".is-hint")).toHaveCount(0);
+  await expect(page.locator("#hint-button")).toBeHidden();
+  await page.reload();
+  await startStudentSession(page);
+  await expect(caption).toHaveText(moonClue);
+  await solvePlacement(page, { cells: [{ row: 0, col: 0 }, { row: 0, col: 2 }] });
+  await expect(caption).toBeVisible();
+  await solvePlacement(page, { cells: [{ row: 1, col: 0 }, { row: 1, col: 3 }] });
+  await expect(caption).toBeHidden();
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("word-search-progress-v1")));
+  expect(saved.hintsRemaining).toBe(0);
+  expect(saved.hintStages).toEqual({});
+  expect(saved.boardDefinitionWordId).toBeNull();
+});
+
+test("changing between a definition and a positional hint displays only the chosen help", async ({ page }) => {
+  await page.goto(sharedActivity());
+  await startStudentSession(page);
+  await page.getByRole("button", { name: sunClue, exact: true }).click();
+  await page.getByRole("button", { name: "Pista para esta palabra" }).click();
+  await expect(page.locator("#active-hint-text")).toContainText(sunClue);
+  await page.getByRole("button", { name: moonClue, exact: true }).click();
+  await page.getByRole("button", { name: "Buscar en el tablero" }).click();
+  await expect(page.locator("#grid-definition")).toHaveText(moonClue);
+  await expect(page.locator("#active-hint")).toBeHidden();
+  await expect(page.locator(".grid-cell.is-hint")).toHaveCount(0);
+  await expect(page.locator("#hint-button")).toHaveText("Pista (2)");
+  await page.keyboard.press("h");
+  await expect(page.locator("#hint-word-select")).toHaveValue("LUNA");
+  await page.locator("#hint-start-button").click();
+  await expect(page.locator("#grid-definition")).toBeHidden();
+  await expect(page.locator("#active-hint-text")).toContainText(moonClue);
+  await expect(page.locator("#hint-button")).toHaveText("Pista (1)");
+});
+
+test("a long definition stays in view while the focused cell crosses a tall board", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 480 });
+  const firstClue = "Es la estrella que podemos ver durante el día. Su luz llega a nuestro planeta y ayuda a las plantas a crecer.";
+  await page.goto(sharedActivity({ firstClue, size: "16", hints: 0,
+    gridRows: ["SOL".padEnd(16, "X"), "LUNA".padEnd(16, "X"), ...Array(14).fill("X".repeat(16))] }));
+  await startStudentSession(page);
+  await page.getByRole("button", { name: firstClue, exact: true }).click();
+  await page.getByRole("button", { name: "Buscar en el tablero" }).click();
+  for (const [direction, row] of [["ArrowDown", 15], ["ArrowUp", 0]]) {
+    for (let step = 0; step < 15; step++) await page.keyboard.press(direction);
+    const cell = page.locator(`#puzzle-grid [data-row="${row}"][data-col="0"]`);
+    await expect(cell).toBeFocused();
+    await expect(cell).toBeInViewport({ ratio: 1 });
+    await expect(page.locator("#grid-definition")).toBeInViewport({ ratio: 1 });
+    expect(await cell.evaluate(node => {
+      const { x, y, width, height } = node.getBoundingClientRect();
+      return document.elementFromPoint(x + width / 2, y + height / 2) === node;
+    })).toBe(true);
+  }
 });
 
 test("single and variant worksheets use definitions while their answer keys pair each clue with its word", async ({ page, browserName }) => {
@@ -181,7 +292,7 @@ test("saved examples keep their mode and library clues, and a regular example re
 test("long clues fit a phone screen and the activity continues offline @chromium", async ({ page, context }) => {
   const longClue = "Una estrella " + "a".repeat(145);
   await page.setViewportSize({ width: 320, height: 740 });
-  await page.goto(sharedActivity(longClue));
+  await page.goto(sharedActivity({ firstClue: longClue }));
   await waitForOfflineControl(page);
   await context.setOffline(true);
   await page.reload();

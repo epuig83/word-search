@@ -213,7 +213,7 @@ function createFixture() {
       state.focusedCell = cell;
       return cell;
     },
-    stopTimer: () => {
+    suspendPlayForTeacher: () => {
       calls.stopTimer += 1;
     },
     startTimer: seconds => {

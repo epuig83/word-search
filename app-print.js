@@ -62,7 +62,7 @@
     return models;
   }
 
-  function createPrintController({ getPuzzle, getTranslations, requireCurrentActivity, openModal, closeModal, trapModalFocus }) {
+  function createPrintController({ getPuzzle, getTranslations, isCurrentActivityReady, requireCurrentActivity, openModal, closeModal, trapModalFocus }) {
     const modal = document.querySelector("#variants-modal");
     const form = document.querySelector("#variants-form");
     const countInput = document.querySelector("#variants-count");
@@ -305,7 +305,11 @@
     });
     window.addEventListener("beforeprint", () => {
       const puzzle = getPuzzle();
-      if (puzzle?.definitionMode && !document.body.hasAttribute("data-print-variants")) {
+      if (!isCurrentActivityReady()) {
+        const t = getTranslations();
+        root.replaceChildren(element("p", "", puzzle ? t.activity_pending : t.msg_print_without_puzzle));
+        document.body.dataset.printVariants = "true";
+      } else if (puzzle.definitionMode && !document.body.hasAttribute("data-print-variants")) {
         stageSingleSheet(puzzle, document.body.dataset.mode === "teacher");
       }
     });

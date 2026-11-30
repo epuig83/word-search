@@ -200,7 +200,7 @@
         return;
       }
       const allowed = state.puzzle.hintsAllowed;
-      if (allowed === 0 || !state.studentSessionStarted || state.timerExpired || state.foundWordIds.size === state.puzzle.words.length) {
+      if (allowed === 0 || state.mode === "teacher" || !state.studentSessionStarted || state.timerExpired || state.foundWordIds.size === state.puzzle.words.length) {
         dom.hintButton.hidden = true;
         return;
       }
@@ -235,6 +235,7 @@
       if (level === 2 && previousLevel < 1) return false;
       const newHelp = level > previousLevel;
       if (newHelp && state.puzzle.hintsAllowed !== -1 && state.hintsRemaining <= 0) return false;
+      state.boardDefinitionWordId = null;
       state.selectedHintWordId = wordId;
       state.hintStages[wordId] = Math.max(previousLevel, level);
       state.hintCell = placement.cells[0];
@@ -445,6 +446,9 @@
       flashWrongCells(null);
       state.foundPlacementIds.add(placement.placementId);
       state.foundWordIds.add(placement.wordId);
+      // Freeze the result at the last match, before it is saved or displayed.
+      if (state.foundWordIds.size === state.puzzle.words.length) stopTimer();
+      if (state.boardDefinitionWordId === word.id) state.boardDefinitionWordId = null;
       if (state.selectedHintWordId === placement.wordId) {
         state.hintCell = null;
         state.hintDirectionCell = null;
@@ -466,6 +470,11 @@
       if (dom.studentGamebar) dom.studentGamebar.hidden = !state.puzzle;
       updateTeacherReadyCard();
       renderActiveHint();
+      const definition = state.boardDefinitionWordId && canInteractWithPuzzle()
+        ? getDefinitionTextForWordId(state.boardDefinitionWordId) : "";
+      dom.gridDefinition.hidden = !definition;
+      if (dom.gridDefinition.textContent !== definition) dom.gridDefinition.textContent = definition;
+      if (definition) dom.gridDefinition.lang = state.puzzle.sourceLang || state.lang;
 
       if (!state.puzzle) {
         if (dom.timerDisplay) dom.timerDisplay.hidden = true;
@@ -490,6 +499,7 @@
       dom.solutionToggleButton.textContent =
         state.mode === "teacher" ? t.btn_hide_solution : t.btn_show_solution;
       dom.solutionToggleButton.classList.toggle("is-active", state.mode === "teacher");
+      dom.puzzleGrid.setAttribute("aria-readonly", String(state.mode === "teacher"));
       if (state.mode === "teacher" && dom.teacherTools) dom.teacherTools.open = true;
       if (dom.boardInstructions) dom.boardInstructions.textContent = state.lastBoardInputMode === "keyboard"
         ? t.board_instructions_keyboard || t.board_instructions
@@ -611,12 +621,17 @@
       if (dom.playAgainButton) dom.playAgainButton.hidden = !showCompletionCard;
       const canReview = showCompletionCard && (getReviewWords?.().length || 0) > 0;
       if (dom.reviewWordsButton) dom.reviewWordsButton.hidden = !canReview;
-      if (dom.completionReviewNote) dom.completionReviewNote.hidden = !canReview;
+      if (dom.completionReviewNote) {
+        dom.completionReviewNote.hidden = !canReview;
+        if (canReview) dom.completionReviewNote.textContent = isExpiredUnfinished && state.puzzle.definitionMode
+          ? t.review_missed_invitation : t.review_invitation;
+      }
       if (dom.viewBoardButton) dom.viewBoardButton.hidden = !showCompletionCard;
       if (dom.viewResultButton) dom.viewResultButton.hidden = !((isComplete || isExpiredUnfinished) && state.completionDismissed);
       if (dom.pauseButton) {
         const showPause = Boolean(
           state.puzzle.timerDuration > 0 &&
+          state.mode === "student" &&
           state.studentSessionStarted &&
           !state.timerExpired &&
           !isComplete
@@ -628,8 +643,11 @@
         dom.pauseButton.querySelector("use")?.setAttribute("href", state.timerPaused ? "#icon-play" : "#icon-pause");
         dom.pauseButton.setAttribute("aria-pressed", String(Boolean(state.timerPaused)));
       }
-      if (dom.gridContainer) dom.gridContainer.classList.toggle("is-paused", Boolean(state.timerPaused));
-      if (dom.boardStatus && state.boardFlash && Date.now() < state.boardFlash.expires) {
+      if (dom.gridContainer) dom.gridContainer.classList.toggle("is-paused", state.mode === "student" && state.timerPaused);
+      if (dom.boardStatus && state.mode === "teacher") {
+        dom.boardStatus.textContent = t.board_status_solution;
+        dom.boardStatus.className = "board-status";
+      } else if (dom.boardStatus && state.boardFlash && Date.now() < state.boardFlash.expires) {
         dom.boardStatus.textContent = state.boardFlash.text;
         dom.boardStatus.className = `board-status is-${state.boardFlash.tone}`;
       } else if (dom.boardStatus) {
@@ -655,14 +673,11 @@
         dom.boardStatus.className = "board-status" + (boardStatusTone ? ` is-${boardStatusTone}` : "");
       }
 
-      if (isComplete) {
-        stopTimer();
-        if (!state.celebrated) {
-          celebrate();
-          revealCompletionMessage();
-          announceFn(t.completion_msg);
-          state.celebrated = true;
-        }
+      if (isComplete && !state.celebrated) {
+        celebrate();
+        revealCompletionMessage();
+        announceFn(t.completion_msg);
+        state.celebrated = true;
       }
 
       updateHintButton();

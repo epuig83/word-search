@@ -46,6 +46,38 @@ function createSharedPuzzlePath({
   };
 }
 
+test("manual sharing shows the activity link and only a clipboard write reports a copy", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "share", { configurable: true, value: undefined });
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
+      async writeText() {
+        if (!window.allowCopy) throw new DOMException("Permission denied", "NotAllowedError");
+      },
+    } });
+  });
+  await generatePuzzle(page, { timer: "0", openStudent: false });
+  await page.locator('[data-lang="es"]').click();
+  const button = page.locator("#teacher-share-button");
+  const status = page.locator("#status-message");
+  await page.evaluate(() => { window.allowCopy = true; });
+  await button.click();
+  await expect(button).toHaveText("¡Enlace copiado!");
+  await page.evaluate(() => { window.allowCopy = false; });
+  for (const action of ["dismiss", "accept"]) {
+    const dialogPromise = page.waitForEvent("dialog");
+    const click = button.click();
+    const dialog = await dialogPromise;
+    const link = dialog.defaultValue();
+    await dialog[action]();
+    await click;
+    expect(dialog.message()).toBe("Copia este enlace para compartir la actividad.");
+    expect(core.decodePuzzleConfig(new URLSearchParams(new URL(link).hash.slice(1)).get("p")).title).toBe("Animals del mar");
+    await expect(button).toHaveText("Compartir");
+    await expect(status).not.toContainText("copiado");
+    await expect(status).not.toHaveClass(/is-success/);
+  }
+});
+
 test("shared links reopen the exact same puzzle", async ({ browser, page }) => {
   await page.addInitScript(() => {
     window.__copiedText = "";
