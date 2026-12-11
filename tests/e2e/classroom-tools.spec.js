@@ -38,6 +38,70 @@ test.beforeEach(async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
 });
 
+for (const formTemplate of ["", FORM]) {
+  test(`an extra Enter keeps a completed keyboard result with${formTemplate ? "" : "out"} a form`, async ({ page, browserName }) => {
+    await page.goto(sharedPath({ words: "sol", placementPaths: ["0.0,0.1,0.2"], formTemplate }));
+    await startStudentSession(page);
+    await page.locator('[data-row="0"][data-col="0"]').focus();
+    for (const key of ["Enter", "ArrowRight", "ArrowRight", "Enter"]) await page.keyboard.press(key);
+    const card = page.locator("#completion-message");
+    await expect(card).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.locator("#progress-text")).toHaveText("1 / 1");
+    await expect(page.locator("#student-start-overlay")).toBeHidden();
+    await expect(page.locator("#student-name-modal")).toBeHidden();
+    await page.reload();
+    await startStudentSession(page);
+    await expect(card).toBeVisible();
+    await expect(page.locator("#progress-text")).toHaveText("1 / 1");
+    if (!formTemplate) {
+      await expect(card).toBeFocused();
+      await page.keyboard.press(browserName === "webkit" && process.platform === "darwin" ? "Alt+Tab" : "Tab");
+      await expect(page.locator("#play-again-button")).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(page.locator("#progress-text")).toHaveText("0 / 1");
+    }
+  });
+}
+
+test("offline feedback stays by the send button and retry needs a pupil action", async ({ page, context }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => { window.sent = []; window.open = url => window.sent.push(url); });
+  const words = "sol\nluna\nmar\ncasa\ngato\nperro\nrosa\nflor\npez\nrana";
+  await generatePuzzle(page, { words, size: "12", timer: "0", formTemplate: FORM });
+  await startStudentSession(page);
+  await page.locator("#finish-today-button").click();
+  await page.locator("#confirm-modal-confirm").click();
+  await expect(page.locator("#completion-message")).toBeFocused();
+  const send = page.locator("#send-results-button");
+  const feedback = page.locator("#result-feedback");
+  await context.setOffline(true);
+  await send.click();
+  await expect(feedback).toContainText("No hi ha internet");
+  await expect(feedback).toBeInViewport({ ratio: 0.99 });
+  await expect(send).toBeInViewport({ ratio: 0.99 });
+  await expect(page.locator("#student-name-modal")).toBeHidden();
+  await context.setOffline(false);
+  await expect(feedback).toContainText("Ja tens connexió");
+  await send.click();
+  await page.locator("#student-nom-input").fill("Mar");
+  await context.setOffline(true);
+  await page.locator("#student-name-modal button[type=submit]").click();
+  await expect(feedback).toContainText("No hi ha internet");
+  await context.setOffline(false);
+  await expect(feedback).toContainText("Ja tens connexió");
+  expect(await page.evaluate(() => window.sent)).toEqual([]);
+  await send.click();
+  await expect(feedback).toContainText("Prem «Envia»");
+  expect(await page.evaluate(() => window.sent.length)).toBe(1);
+  await page.locator("#play-again-button").click();
+  await startStudentSession(page);
+  await page.locator("#finish-today-button").click();
+  await page.locator("#confirm-modal-confirm").click();
+  await expect(send).toBeVisible();
+  await expect(feedback).toBeHidden();
+});
+
 test("untimed play time survives a reload and reaches the form with the hints used", async ({ page }) => {
   await installPausedClock(page);
   await page.addInitScript(() => { window.__opened = []; window.open = url => { window.__opened.push(url); return null; }; });
@@ -62,7 +126,7 @@ test("untimed play time survives a reload and reaches the form with the hints us
 
   const opened = await page.evaluate(() => window.__opened);
   expect(new URL(opened[0]).searchParams.get("entry.3")).toBe("2/2 · 01:10 · 1 pista");
-  await expect(page.locator("#board-status")).toHaveText(/Pulsa «Enviar»/);
+  await expect(page.locator("#result-feedback")).toHaveText(/Pulsa «Enviar»/);
 });
 
 test("a teacher definition from a shared link wins over the library's", async ({ page }) => {
@@ -76,6 +140,49 @@ test("a teacher definition from a shared link wins over the library's", async ({
   await page.locator("#word-definition-close").click();
   await page.getByRole("button", { name: "luna" }).click();
   await expect(page.locator("#word-definition-text")).toHaveText("Satélite que gira alrededor de la Tierra.");
+});
+
+test("finish for today keeps a partial score across reload and sends only on request", async ({ page }) => {
+  await installPausedClock(page);
+  await page.addInitScript(() => { window.__opened = []; window.open = url => { window.__opened.push(url); }; });
+  await page.goto(sharedPath());
+  await startStudentSession(page);
+  await solvePlacement(page, SOL);
+  await page.clock.runFor(30_000);
+  const finish = page.getByRole("button", { name: "Terminar por hoy", exact: true });
+  await finish.click();
+  await expect(page.getByRole("button", { name: "Seguir jugando" })).toBeFocused();
+  await page.clock.runFor(60_000);
+  await page.keyboard.press("Escape");
+  await expect(finish).toBeFocused();
+  await expect(page.locator("#progress-text")).toHaveText("1 / 2");
+  await page.clock.runFor(5_000);
+  await finish.click();
+  await page.getByRole("dialog").getByRole("button", { name: "Terminar por hoy" }).click();
+  await expect(page.locator("#completion-message-title")).toHaveText("Has terminado por hoy");
+  await expect(page.locator("#completion-time")).toHaveText("Has encontrado 1 de 2 palabras.");
+  await page.locator("#completion-missing summary").click();
+  await expect(page.locator("#completion-missing-words")).toHaveText("luna");
+  await expect(page.locator("#student-name-modal")).toBeHidden();
+  expect(await page.evaluate(() => window.__opened)).toEqual([]);
+  await page.clock.runFor(120_000);
+  await page.reload();
+  await page.getByRole("button", { name: "Ver el resultado" }).click();
+  await expect(page.locator("#completion-message")).toBeFocused();
+  await page.locator("#view-board-button").click();
+  await solvePlacement(page, LUNA);
+  await expect(page.locator("#progress-text")).toHaveText("1 / 2");
+  await page.locator("#view-result-button").click();
+  await page.locator("#send-results-button").click();
+  await page.locator("#student-nom-input").fill("Mar");
+  await page.locator("#student-name-modal button[type=submit]").click();
+  const urls = await page.evaluate(() => window.__opened);
+  expect(urls).toHaveLength(1);
+  expect(new URL(urls[0]).searchParams.get("entry.3")).toBe("1/2 · 00:35 · 0 pistas");
+  await page.locator("#play-again-button").click();
+  await startStudentSession(page);
+  await expect(page.locator("#progress-text")).toHaveText("0 / 2");
+  await expect(finish).toBeVisible();
 });
 
 test("teacher definitions keep library chips marked and survive regenerating", async ({ page }) => {

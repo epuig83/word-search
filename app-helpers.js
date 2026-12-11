@@ -59,6 +59,24 @@
 
   function sanitizeStoredSample(rawSample) {
     if (!rawSample || typeof rawSample !== "object") return null;
+    const id = typeof rawSample.id === "string" && rawSample.id ? rawSample.id : generateSampleId();
+    const formTemplate = typeof rawSample.formTemplate === "string" ? rawSample.formTemplate : "";
+    if (Object.hasOwn(rawSample, "snapshot")) {
+      const config = core.decodePuzzleConfig(rawSample.snapshot);
+      if (!config?.title.trim() || core.getDefinitionOverflows(config.words).length) return null;
+      try {
+        const puzzle = core.restorePuzzleSnapshot(config);
+        const sheet = { id, title: config.title, sourceLang: config.lang, snapshot: rawSample.snapshot, formTemplate: formTemplate || config.formTemplate };
+        if (Object.hasOwn(rawSample, "printBatch")) {
+          const batch = rawSample.printBatch;
+          const models = core.restorePrintBatch(puzzle, batch);
+          sheet.printBatch = core.serializePrintBatch(models, batch.count, batch.solutions);
+        }
+        return sheet;
+      } catch {
+        return null;
+      }
+    }
     // Same 60-character cap as the topic field.
     const title = typeof rawSample.title === "string" ? rawSample.title.trim().slice(0, 60) : "";
     const rawWords = Array.isArray(rawSample.words)
@@ -66,7 +84,8 @@
       : typeof rawSample.words === "string"
         ? rawSample.words
         : "";
-    const parsed = parseWords(rawWords);
+    const keepAccents = rawSample.keepAccents === true;
+    const parsed = parseWords(rawWords, core.spellingVersion(keepAccents));
     if (!title || parsed.words.length < core.MIN_SAMPLE_WORDS) return null;
 
     const difficulty = SAMPLE_DIFFICULTIES.has(rawSample.difficulty) ? rawSample.difficulty : "easy";
@@ -74,10 +93,9 @@
     // Only values the settings menus offer: anything else left the select blank.
     const timerDuration = SAMPLE_TIMERS.has(rawSample.timerDuration) ? rawSample.timerDuration : 0;
     const hintsAllowed = SAMPLE_HINTS.has(rawSample.hintsAllowed) ? rawSample.hintsAllowed : 3;
-    const formTemplate = typeof rawSample.formTemplate === "string" ? rawSample.formTemplate : "";
 
     return {
-      id: typeof rawSample.id === "string" && rawSample.id ? rawSample.id : generateSampleId(),
+      id,
       title,
       words: serializeWords(parsed.words),
       ...(core.SAMPLE_LANGS.includes(rawSample.sourceLang) && { sourceLang: rawSample.sourceLang }),
@@ -86,6 +104,7 @@
       timerDuration,
       hintsAllowed,
       definitionMode: rawSample.definitionMode === true,
+      ...(keepAccents && { keepAccents: true }),
       formTemplate,
     };
   }
@@ -94,11 +113,16 @@
     return String(title ?? "").normalize("NFC").trim().replace(/\s+/g, " ").toLowerCase();
   }
 
+  function libraryEntryKey(sample) {
+    const kind = sample.snapshot ? `sheet:${sample.sourceLang}` : "example";
+    return `${kind}:${normalizeSampleTitle(sample.title)}`;
+  }
+
   function mergeSamples(existingSamples, incomingSamples, lang) {
     const byTitle = new Map();
-    existingSamples.forEach(sample => byTitle.set(normalizeSampleTitle(sample.title), sample));
+    existingSamples.forEach(sample => byTitle.set(libraryEntryKey(sample), sample));
     incomingSamples.forEach(sample => {
-      const key = normalizeSampleTitle(sample.title);
+      const key = libraryEntryKey(sample);
       const previous = byTitle.get(key);
       byTitle.set(key, { ...sample, id: previous?.id || sample.id || generateSampleId() });
     });
@@ -178,6 +202,7 @@
     generateSampleId,
     sanitizeStoredSample,
     normalizeSampleTitle,
+    libraryEntryKey,
     mergeSamples,
     readSharedPuzzleParam,
     clearSharedPuzzleParams,

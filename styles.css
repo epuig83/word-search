@@ -2105,8 +2105,8 @@ details[open] > .teacher-tools-summary::after {
    COMPLETION MESSAGE
    ======================== */
 .completion-message {
-  position: absolute;
-  inset: clamp(1rem, 4vw, 2rem);
+  position: relative;
+  min-width: 0;
   z-index: 2;
   display: grid;
   place-items: center;
@@ -2116,6 +2116,24 @@ details[open] > .teacher-tools-summary::after {
   -webkit-backdrop-filter: blur(3px);
   backdrop-filter: blur(3px);
   animation: fadeIn 0.24s ease;
+}
+
+/* Let the result and the board share a row sized by the taller of the two.
+   The letter grid has its own horizontal scroll and must not clip the result. */
+@media screen and (min-width: 641px) {
+  .grid-with-definition:has(> .completion-message:not([hidden])) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .grid-container, .completion-message {
+    grid-area: 2 / 1;
+    align-self: center;
+    width: 100%;
+  }
+}
+
+.completion-message .completion-note {
+  overflow-wrap: anywhere;
 }
 
 .completion-message[hidden] {
@@ -2164,9 +2182,34 @@ details[open] > .teacher-tools-summary::after {
 
 .completion-message-button {
   width: min(100%, 420px);
+  margin-inline: auto;
   margin-top: 1.1rem;
   position: relative;
   z-index: 1;
+}
+
+#completion-missing summary {
+  cursor: pointer;
+  padding: 0.5rem;
+}
+
+#completion-missing-words {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.4rem;
+  list-style: none;
+  padding: 0.25rem;
+  max-block-size: 8rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  margin: 0.25rem 0;
+}
+
+#completion-missing-words button {
+  min-height: 44px;
+  padding: 0.4rem 0.8rem;
+  overflow-wrap: anywhere;
 }
 
 .completion-card::before {
@@ -3584,6 +3627,24 @@ html:fullscreen body[data-tab="student"] .main-tabs {
   background: var(--found-soft);
   box-shadow: inset 0 0 0 1px var(--found);
 }
+#word-definition-modal:has(#word-review-location:not([hidden])) .modal-content {
+  max-width: 32rem;
+  padding: clamp(0.9rem, 3vw, 2rem);
+}
+#word-review-location {
+  margin: 0 0 1rem;
+}
+#word-review-grid {
+  max-width: 24rem;
+  margin-inline: auto;
+  container-type: inline-size;
+}
+#word-review-grid .teacher-preview-cell {
+  font-size: clamp(0.6rem, calc(80cqi / var(--preview-size)), 1.15rem);
+  line-height: 1;
+}
+#word-review-grid .is-solution { text-decoration: underline; }
+#word-review-path { margin-top: 0.45rem; }
 .teacher-preview-words { min-width: 0; overflow-wrap: anywhere; }
 .word-definition-modal-content .confirm-modal-actions { flex-wrap: wrap; }
 #word-review-next { flex-basis: 100%; }

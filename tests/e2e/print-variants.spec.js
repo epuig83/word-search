@@ -1,4 +1,5 @@
 const { test, expect } = require("@playwright/test");
+const fs = require("node:fs/promises");
 const AxeBuilder = require("@axe-core/playwright").default;
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
@@ -9,6 +10,74 @@ async function prepareVariants(page, count = "2") {
   await page.locator("#variants-count").selectOption(count);
   await page.locator("#variants-prepare").click();
   await expect(page.locator("#variants-print")).toBeEnabled();
+}
+
+async function readBatch(page) {
+  await page.locator("#variants-print").click();
+  const sheets = await page.locator("#variant-print-root .variant-sheet").evaluateAll(nodes => nodes.map(node => ({
+    model: node.dataset.model,
+    grid: node.querySelector(".variant-grid").textContent,
+    marks: [...node.querySelectorAll(".variant-mark")].map(mark => mark.outerHTML),
+    clues: node.querySelector(".variant-words").textContent,
+  })));
+  await page.evaluate(() => dispatchEvent(new Event("afterprint")));
+  return sheets;
+}
+
+for (const saveFirst of [true, false]) {
+  test(`saving a worksheet ${saveFirst ? "before" : "after"} printing preserves A–D and their keys across reload and import`, async ({ page, browser }) => {
+    await page.addInitScript(() => { window.print = () => {}; });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/es.html");
+    await page.locator("#title-input").fill("Tildes");
+    await page.locator("#words-input").fill("te: Pronombre\nté: Infusión\nsol: Estrella");
+    await page.locator("#keep-accents").check();
+    await page.locator("#definition-mode").check();
+    await page.locator("#generate-button").click();
+    const save = page.getByRole("button", { name: "Guardar esta ficha" });
+    await expect(save).toBeEnabled();
+    if (saveFirst) await save.click();
+    const activity = () => page.evaluate(() => localStorage.getItem("word-search-activity-v1"));
+    const before = await activity();
+    await prepareVariants(page, "4");
+    const original = await readBatch(page);
+    expect(original).toHaveLength(8);
+    expect(original.slice(4).every(model => model.marks.length === 3)).toBe(true);
+    await expect(page.locator("#variants-save-status")).toContainText(saveFirst ? "Mis fichas" : "Guardar esta ficha");
+    await page.locator("#variants-close").click();
+    if (!saveFirst) await save.click();
+    expect(await activity()).toBe(before);
+    const sheet = await page.locator("#sample-select").inputValue();
+    await page.reload();
+    await page.locator("#sample-select").selectOption(sheet);
+    await page.getByRole("button", { name: "Abrir ficha" }).click();
+    await page.locator("#confirm-modal-confirm").click();
+    await page.locator("#teacher-variants-button").click();
+    await expect(page.locator("#variants-count")).toHaveValue("4");
+    expect(await readBatch(page)).toEqual(original);
+    await page.locator("#variants-count").selectOption("2");
+    await page.locator("#variants-solutions").uncheck();
+    expect(await readBatch(page)).toEqual(original.slice(0, 2));
+    await page.locator("#variants-close").click();
+    await page.locator(".sample-management summary").click();
+    const download = page.waitForEvent("download");
+    await page.locator("#export-samples-button").click();
+    const backup = await fs.readFile(await (await download).path());
+    const other = await browser.newPage({ reducedMotion: "reduce" });
+    try {
+      await other.addInitScript(() => { window.print = () => {}; });
+      await other.goto(page.url());
+      await other.locator("#import-samples-input").setInputFiles({ name: "fichas.json", mimeType: "application/json", buffer: backup });
+      await other.locator("#sample-select").selectOption(sheet);
+      await other.getByRole("button", { name: "Abrir ficha" }).click();
+      await other.locator("#teacher-variants-button").click();
+      await expect(other.locator("#variants-count")).toHaveValue("2");
+      await expect(other.locator("#variants-solutions")).not.toBeChecked();
+      await other.locator("#variants-count").selectOption("4");
+      await other.locator("#variants-solutions").check();
+      expect(await readBatch(other)).toEqual(original);
+    } finally { await other.close(); }
+  });
 }
 
 for (const lang of ["ca", "es", "en"]) {
@@ -76,6 +145,36 @@ for (const lang of ["ca", "es", "en"]) {
     });
   }
 }
+
+test("a failed batch save keeps the previous models and retries with the same new grids", async ({ page }) => {
+  await page.addInitScript(() => {
+    window.print = () => {};
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (window.refuseBatch && key === "word-search-custom-samples-v1") throw new DOMException("Full", "QuotaExceededError");
+      write.call(this, key, value);
+    };
+  });
+  await generatePuzzle(page, { size: "8", timer: "0", openStudent: false });
+  await page.locator("#save-worksheet-button").click();
+  await prepareVariants(page);
+  const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem("word-search-custom-samples-v1")).samples.ca[0].printBatch);
+  const original = await saved();
+  expect(original.count).toBe(2);
+  await page.evaluate(() => { window.refuseBatch = true; });
+  await page.locator("#variants-count").selectOption("4");
+  await page.locator("#variants-prepare").click();
+  await expect(page.locator("#variants-save-status")).toContainText("Desa el PDF");
+  expect(await saved()).toEqual(original);
+  const grids = await page.locator("#variants-preview .variant-grid").allTextContents();
+  await page.evaluate(() => { window.refuseBatch = false; });
+  const sheets = await readBatch(page);
+  expect(sheets.slice(0, 4).map(model => model.grid)).toEqual(grids);
+  await expect(page.locator("#variants-save-status")).toContainText("Les meves fitxes");
+  const extended = await saved();
+  expect(extended.variants[0]).toEqual(original.variants[0]);
+  expect(extended.variants.map(model => model.gridRows.join(""))).toEqual(grids.slice(1));
+});
 
 test("variant preparation preserves found words, hints and the saved pupil session", async ({ page }) => {
   await generatePuzzle(page, { size: "8", timer: "0" });

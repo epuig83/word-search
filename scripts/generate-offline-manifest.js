@@ -5,7 +5,7 @@ const { createHash } = require("node:crypto");
 // The only maintained list of offline assets. The generated manifest is checked in
 // so opening the app or serving the repository never requires a runtime build.
 const APP_SHELL = [
-  "index.html", "es.html", "en.html", "styles.css", "font-init.js",
+  "index.html", "es.html", "en.html", "accents.html", "accents.js", "styles.css", "font-init.js",
   "assets/fonts/andika-regular-latin.woff2", "assets/fonts/andika-bold-latin.woff2",
   "data.js", "i18n.js", "core.js", "app-helpers.js", "app-storage.js",
   "app-modal.js", "app-board.js", "app-teacher.js", "app-session.js", "app-offline.js", "app-print.js", "app.js",

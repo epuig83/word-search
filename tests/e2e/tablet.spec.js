@@ -215,3 +215,42 @@ for (const lang of ["ca", "es", "en"]) {
     expect(errors).toEqual([]);
   });
 }
+
+test("a teacher saves a sheet by touch and a pupil can read the remaining words in either orientation", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const words = "gat\ngos\npilota\nsol\nmar\nlluna\nratolí\ngall\nherba\nflor";
+  await generatePuzzle(page, {
+    title: "El pati", words, size: "8", timer: "0", openStudent: false,
+    formTemplate: "https://docs.google.com/forms/d/e/test/viewform?entry.1=&entry.2=&entry.3=&entry.4=",
+  });
+  await page.getByRole("button", { name: "Desar aquesta fitxa" }).tap();
+  await expect(page.locator("#teacher-ready-note")).toContainText("Les meves fitxes");
+  await page.locator("#teacher-open-student-button").tap();
+  await page.locator("#student-start-button").tap();
+  await expect(page.locator("#board-instructions")).toBeVisible();
+  await expect(page.locator("#board-instructions")).toContainText("Busca cap a la dreta → o cap avall ↓.");
+  await page.locator("#finish-today-button").tap();
+  await page.locator("#confirm-modal-confirm").tap();
+  await page.locator("#completion-missing summary").tap();
+  const missing = page.locator("#completion-missing-words");
+  await expect(missing.getByRole("button")).toHaveText(words.split("\n"));
+  for (const viewport of [{ width: 1024, height: 768 }, { width: 1080, height: 810 }, { width: 810, height: 1080 }]) {
+    await page.setViewportSize(viewport);
+    // Scrolling a clipped child into view can mask an overflow:hidden parent.
+    // Centre only the card and check all actions together, before any tap.
+    await page.locator("#completion-message").evaluate(node => node.scrollIntoView({ block: "center" }));
+    for (const id of ["completion-message-title", "send-results-button", "review-words-button", "view-board-button"]) {
+      await expect(page.locator(`#${id}`)).toBeInViewport({ ratio: 0.99 });
+    }
+    await missing.scrollIntoViewIfNeeded();
+    await expect(missing).toBeInViewport();
+    const word = missing.getByRole("button", { name: "pilota" });
+    await word.tap();
+    await expect(page.locator("#word-review-grid .is-solution")).toHaveCount(6);
+    await expect(page.locator("#word-review-path")).toBeVisible();
+    await page.locator("#word-definition-close").tap();
+    await expect(word).toBeFocused();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  }
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+});

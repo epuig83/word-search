@@ -55,6 +55,50 @@ async function expectReadyWithoutNetwork(page) {
   await expect(page.locator("#offline-status")).toHaveText(/^(?:Lista para usar sin conexión|Sin conexión · lista para usar)$/);
 }
 
+test("accent links wait for an older class to close and reopen with both spellings offline", async ({ page, context, offlineServer }) => {
+  offlineServer.publish("beforeAccents");
+  await page.goto(offlineServer.url + "es.html");
+  await waitForOfflineControl(page);
+  await page.locator("#title-input").fill("Borrador de clase");
+  const draft = () => page.evaluate(() => localStorage.getItem("word-search-draft-v1"));
+  const original = await draft();
+  const key = core.encodePuzzleConfig({
+    version: 4, title: "Tildes", words: "te\nté", lang: "es", size: "8", difficulty: "easy", timer: 0, hints: 0,
+    gridRows: ["TEXXXXXX", "TÉXXXXXX", ...Array(6).fill("XXXXXXXX")], placementPaths: ["0.0,0.1", "1.0,1.1"],
+  });
+  const url = `${offlineServer.url}accents.html#p=${encodeURIComponent(key)}`;
+  offlineServer.publish("two", "integrity");
+  const pupil = await context.newPage();
+  await pupil.goto(url);
+  await expect(pupil.getByRole("button", { name: "Volver a intentarlo" })).toBeVisible({ timeout: 10000 });
+  await expect(pupil.locator("#puzzle-grid")).toHaveCount(0);
+  offlineServer.publish("two");
+  await pupil.getByRole("button", { name: "Volver a intentarlo" }).click();
+  await expect(pupil.locator("#accent-status")).toContainText("cierra todas las pestañas", { timeout: 10000 });
+  await expect(page.locator("html")).toHaveAttribute("data-release", "beforeAccents");
+  expect(await draft()).toBe(original);
+  await pupil.close();
+  await page.goto("about:blank");
+  await expect.poll(async () => {
+    for (const worker of context.serviceWorkers()) {
+      try {
+        if (await worker.evaluate(revision => self.WORD_SEARCH_OFFLINE.revision === revision &&
+          self.registration.active?.state === "activated" && !self.registration.waiting, offlineServer.releases.two.manifest.revision)) return true;
+      } catch { /* The previous worker is being retired. */ }
+    }
+    return false;
+  }).toBe(true);
+  await context.setOffline(true);
+  await page.goto(url);
+  await expect(page.locator("html")).toHaveAttribute("data-release", "two");
+  await expect(page.locator("#progress-text")).toHaveText("0 / 2");
+  await expect(page.locator("#puzzle-grid")).toContainText("TÉ");
+  expect(await draft()).toBe(original);
+  await startStudentSession(page);
+  await solvePlacement(page, { cells: [{ row: 1, col: 0 }, { row: 1, col: 1 }] });
+  await expect(page.locator("#word-list .is-found")).toContainText("té");
+});
+
 test("a complete offline release waits for every tab and preserves classroom progress", async ({ page, context, offlineServer }) => {
   const errors = [];
   context.on("page", tab => tab.on("pageerror", error => errors.push(error.message)));

@@ -75,6 +75,7 @@ function withBrowserGlobals(run, windowOverrides = {}) {
   const previousDocument = global.document;
   const openCalls = [];
   const fakeWindow = {
+    addEventListener() {},
     confirm: () => true,
     open: (...args) => {
       openCalls.push(args);
@@ -153,6 +154,7 @@ function createFixture() {
     pinChangeMessage: createFakeElement({ style: { display: "none" } }),
     pinChangeDetails: createFakeElement({ open: true }),
     sendResultsButton: createFakeElement(),
+    resultFeedback: createFakeElement({ scrollIntoView() {} }),
     boardStatus: createFakeElement(),
   };
 
@@ -366,7 +368,7 @@ test("sendResultsButton uses the parsed form configuration and opens the expecte
     ]]);
     assert.deepEqual(openCalls, [["https://example.com/form-submit", "_blank", "noopener"]]);
     // The pupil still has to press Submit inside Google Forms.
-    assert.equal(dom.boardStatus.textContent, TRANSLATIONS.ca.msg_form_opened);
+    assert.equal(state.resultFeedback, "msg_form_opened");
   });
 });
 

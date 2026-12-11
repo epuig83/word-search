@@ -34,14 +34,18 @@
     mergeSamples,
   } = helpers;
 
-  function sanitizeCustomSampleCollection(rawCollection) {
+  function sanitizeCustomSampleCollection(rawCollection, { importing = false } = {}) {
     const normalized = createEmptyCustomSamples();
     if (!rawCollection || typeof rawCollection !== "object") return normalized;
 
     SAMPLE_LANGS.forEach(lang => {
       const rawSamples = Array.isArray(rawCollection[lang]) ? rawCollection[lang] : [];
       const sanitized = rawSamples
-        .map(sanitizeStoredSample)
+        .map(raw => {
+          const sample = sanitizeStoredSample(raw);
+          if (!sample && importing && raw && Object.hasOwn(raw, "snapshot")) throw new Error("invalid_snapshot");
+          return sample;
+        })
         .filter(Boolean);
       normalized[lang] = mergeSamples([], sanitized, lang);
     });
@@ -171,6 +175,7 @@
     if (!raw || !LANGS.includes(raw.lang) || typeof raw.title !== "string" || typeof raw.words !== "string") return null;
     return {
       lang: raw.lang,
+      ...(LANGS.includes(raw.sourceLang) && { sourceLang: raw.sourceLang }),
       title: raw.title.slice(0, 60),
       words: raw.words,
       difficulty: ["easy", "medium", "hard"].includes(raw.difficulty) ? raw.difficulty : "easy",
@@ -178,6 +183,7 @@
       timer: ["0", "300", "600", "900", "1200"].includes(raw.timer) ? raw.timer : "0",
       hints: ["-1", "0", "1", "3", "5"].includes(raw.hints) ? raw.hints : "-1",
       definitionMode: raw.definitionMode === true,
+      keepAccents: raw.keepAccents === true,
       formTemplate: typeof raw.formTemplate === "string" ? raw.formTemplate : "",
     };
   }
@@ -211,7 +217,9 @@
   function loadActivity(storage) {
     const raw = loadRecord(ACTIVITY_STORAGE_KEY, storage);
     const form = sanitizeDraft(raw?.form);
-    if (!form || typeof raw.key !== "string" || !core.decodePuzzleConfig(raw.key)) return null;
+    const config = form && core.decodePuzzleConfig(raw.key);
+    if (!config) return null;
+    form.sourceLang = config.lang;
     return { key: raw.key, form, activeTab: raw.activeTab === "student" ? "student" : "teacher" };
   }
 

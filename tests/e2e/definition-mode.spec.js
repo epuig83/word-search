@@ -136,7 +136,7 @@ for (const found of [0, 1]) {
     await startStudentSession(page);
     const savedResult = () => page.evaluate(() => localStorage.getItem("word-search-progress-v1"));
     const before = await savedResult();
-    const review = page.getByRole("button", { name: "Repasar palabras" });
+    const review = page.getByRole("button", { name: found ? "Repasar la palabra pendiente" : "Repasar las 2 pendientes" });
     await review.press("Enter");
     const pending = found ? [["luna", moonClue]] : [["sol", sunClue], ["luna", moonClue]];
     for (const [index, [answer, clue]] of pending.entries()) {
@@ -313,6 +313,67 @@ test("long clues fit a phone screen and the activity continues offline @chromium
   await expect(page.locator("#word-list button").first()).toHaveAccessibleName(longClue);
   await expect(page.locator("#active-hint-text")).toContainText(longClue);
 });
+
+test("a paused pupil can finish with zero matches and review the missing answers without a form", async ({ page }) => {
+  await installPausedClock(page);
+  await page.goto(sharedActivity({ timer: 300, hints: 0 }));
+  await startStudentSession(page);
+  await page.clock.runFor(10_000);
+  await page.locator("#pause-button").click();
+  await page.locator("#finish-today-button").click();
+  await page.locator("#confirm-modal-confirm").click();
+  await expect(page.locator("#completion-message-title")).toHaveText("Has terminado por hoy");
+  await expect(page.locator("#send-results-button")).toBeHidden();
+  await page.locator("#completion-missing summary").click();
+  await expect(page.locator("#completion-missing-words button")).toHaveText(["sol", "luna"]);
+  await page.locator("#review-words-button").click();
+  await expect(page.locator("#word-definition-title")).toHaveText("sol");
+  await page.locator("#word-review-next").click();
+  await expect(page.locator("#word-definition-title")).toHaveText("luna");
+  await page.locator("#word-review-next").click();
+  await page.clock.runFor(360_000);
+  await expect(page.locator("#timer-display")).toHaveText("04:50");
+});
+
+for (const [lang, word, colors, fruits, colorClue, fruitClue] of [
+  ["ca", "taronja", "Colors", "Fruites", "Color que obtens quan barreges pintura vermella i groga.", /^Fruita que se separa/],
+  ["es", "naranja", "Colores", "Frutas", "Color que obtienes al mezclar pintura roja y amarilla.", /^Fruta que se separa/],
+  ["en", "orange", "Colours", "Fruits", "The colour you get when you mix red and yellow paint.", /^A fruit with segments/],
+]) {
+  test(`${lang} library clues follow the selected category on the board, printed sheet and shared link`, async ({ page, browser }) => {
+    await page.addInitScript(() => {
+      window.print = () => {};
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
+        async writeText(text) { window.copiedActivity = text; },
+      } });
+    });
+    await page.goto(`/${lang === "ca" ? "index" : lang}.html`);
+    await page.locator("#title-input").fill(colors);
+    const categories = page.locator("#lib-categories");
+    const orange = page.locator("#lib-results").getByRole("button", { name: word, exact: true });
+    await categories.getByRole("button", { name: fruits, exact: true }).click();
+    await orange.click();
+    await page.locator("#definition-mode").check();
+    await page.locator("#generate-button").click();
+    await expect(page.locator("#teacher-preview-words li")).toHaveText(fruitClue);
+    await page.locator("#clear-words-button").click();
+    await categories.getByRole("button", { name: colors, exact: true }).click();
+    await orange.click();
+    await page.locator("#generate-button").click();
+    await expect(page.locator("#teacher-preview-words li")).toHaveText(colorClue);
+    await page.locator("#teacher-print-button").click();
+    await expect(page.locator("#variant-print-root .variant-words li")).toHaveText(colorClue);
+    await page.evaluate(() => window.dispatchEvent(new Event("afterprint")));
+    await page.locator("#teacher-share-button").click();
+    await expect.poll(() => page.evaluate(() => window.copiedActivity)).toContain("#p=");
+    const pupil = await browser.newPage({ reducedMotion: "reduce" });
+    try {
+      await pupil.goto(await page.evaluate(() => window.copiedActivity));
+      await startStudentSession(pupil);
+      await expect(pupil.locator("#word-list button")).toHaveText(colorClue);
+    } finally { await pupil.close(); }
+  });
+}
 
 test("a single worksheet with long definitions flows onto additional A4 pages @chromium", async ({ page }) => {
   const clue = "Busca la palabra que corresponde a la descripción. ".repeat(3).trim();

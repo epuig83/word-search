@@ -16,6 +16,7 @@
     getTranslations,
     sameCell,
     formatSecondsAsClock,
+    formatCount,
     playElapsedSeconds,
     parseResultForm,
     getDefinitionTextForWordId,
@@ -200,7 +201,7 @@
         return;
       }
       const allowed = state.puzzle.hintsAllowed;
-      if (allowed === 0 || state.mode === "teacher" || !state.studentSessionStarted || state.timerExpired || state.foundWordIds.size === state.puzzle.words.length) {
+      if (allowed === 0 || state.mode === "teacher" || !state.studentSessionStarted || state.timerExpired || state.finishedEarly || state.foundWordIds.size === state.puzzle.words.length) {
         dom.hintButton.hidden = true;
         return;
       }
@@ -463,6 +464,24 @@
       return true;
     }
 
+    let missingListPuzzle = null;
+    function renderMissingWords(words) {
+      if (missingListPuzzle === state.puzzle) return;
+      missingListPuzzle = state.puzzle;
+      dom.completionMissingWords.replaceChildren(...words.map(word => {
+        const item = document.createElement("li");
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "ghost-button";
+        button.dataset.wordId = word.id;
+        button.textContent = word.display;
+        button.lang = state.puzzle.sourceLang || state.lang;
+        button.setAttribute("aria-haspopup", "dialog");
+        item.appendChild(button);
+        return item;
+      }));
+    }
+
     function render() {
       document.body.dataset.mode = state.mode;
       document.body.dataset.tab = state.activeTab;
@@ -499,13 +518,12 @@
       dom.solutionToggleButton.textContent =
         state.mode === "teacher" ? t.btn_hide_solution : t.btn_show_solution;
       dom.solutionToggleButton.classList.toggle("is-active", state.mode === "teacher");
-      dom.puzzleGrid.setAttribute("aria-readonly", String(state.mode === "teacher"));
+      dom.puzzleGrid.setAttribute("aria-readonly", String(state.mode === "teacher" || state.finishedEarly));
       if (state.mode === "teacher" && dom.teacherTools) dom.teacherTools.open = true;
-      if (dom.boardInstructions) dom.boardInstructions.textContent = state.lastBoardInputMode === "keyboard"
-        ? t.board_instructions_keyboard || t.board_instructions
-        : state.lastBoardInputMode === "touch"
-          ? t.board_instructions_touch || t.board_instructions
-          : t.board_instructions_pointer || t.board_instructions;
+      const directions = t[`directions_${state.puzzle.directionLevel || state.puzzle.difficulty}`];
+      const inputHelp = t[`board_instructions_${state.lastBoardInputMode}`] || t.board_instructions;
+      dom.boardInstructions.textContent = `${directions} ${inputHelp}`;
+      dom.printInstructions.textContent = `${state.puzzle.definitionMode ? t.print_definitions : t.print_instructions} ${directions}`;
       dom.boardTitle.textContent = state.puzzle.title;
       dom.progressText.textContent = `${state.foundWordIds.size} / ${state.puzzle.words.length}`;
       if (dom.progressBar) {
@@ -544,7 +562,7 @@
         if (item) {
           if (state.puzzle.definitionMode) {
             const label = item.querySelector(".word-entry-text");
-            const text = wordListText(word, true, solved || state.mode === "teacher");
+            const text = wordListText(word, true, solved || state.finishedEarly || state.mode === "teacher");
             if (label.textContent !== text) label.textContent = text;
           }
           item.firstElementChild.lang = contentLang;
@@ -588,9 +606,20 @@
 
       const isComplete = state.foundWordIds.size === state.puzzle.words.length;
       const isExpiredUnfinished = state.timerExpired && !isComplete;
+      const hasResult = isComplete || isExpiredUnfinished || state.finishedEarly;
       // "View the puzzle" lifts the card so pupils can study the found words or the
       // revealed solution; "Restart game" stays beside the board.
-      const showCompletionCard = (isComplete || isExpiredUnfinished) && !state.completionDismissed;
+      const showCompletionCard = hasResult && !state.completionDismissed;
+      dom.finishTodayButton.hidden = hasResult || state.mode !== "student" || !state.studentSessionStarted;
+      const partial = isExpiredUnfinished || state.finishedEarly;
+      const reviewWords = hasResult ? getReviewWords() : [];
+      dom.completionMissing.hidden = !partial;
+      if (partial) {
+        renderMissingWords(reviewWords);
+      } else {
+        missingListPuzzle = null;
+        dom.completionMissing.open = false;
+      }
       const formParsed = state.formTemplate ? parseResultForm(state.formTemplate) : null;
       // A pupil who runs out of time can still send a partial result (e.g. 2/3).
       const hasSendResults = Boolean(showCompletionCard && formParsed);
@@ -598,18 +627,21 @@
       if (dom.gridContainer) dom.gridContainer.classList.toggle("is-expired", isExpiredUnfinished);
       dom.completionMessage.hidden = !showCompletionCard;
       if (dom.completionMessageTitle) {
-        dom.completionMessageTitle.textContent = isExpiredUnfinished ? t.completion_msg_expired : t.completion_msg;
+        dom.completionMessageTitle.textContent = state.finishedEarly ? t.finish_done : isExpiredUnfinished ? t.completion_msg_expired : t.completion_msg;
       }
       if (dom.completionNote) {
         dom.completionNote.textContent = isExpiredUnfinished ? t.completion_note_expired : t.completion_note;
-        dom.completionNote.hidden = hasSendResults;
+        dom.completionNote.hidden = hasSendResults || state.finishedEarly;
       }
       if (dom.sendResultsButton) dom.sendResultsButton.hidden = !hasSendResults;
+      const feedback = hasSendResults && state.resultFeedback ? t[state.resultFeedback] : "";
+      dom.resultFeedback.hidden = !feedback;
+      if (dom.resultFeedback.textContent !== feedback) dom.resultFeedback.textContent = feedback;
       if (dom.completionTime) {
         if (isComplete) {
           dom.completionTime.textContent = t.completion_time.replace("{time}", formatSecondsAsClock(playElapsedSeconds()));
           dom.completionTime.hidden = false;
-        } else if (isExpiredUnfinished) {
+        } else if (isExpiredUnfinished || state.finishedEarly) {
           dom.completionTime.textContent = t.completion_score
             .replace("{found}", state.foundWordIds.size)
             .replace("{total}", state.puzzle.words.length);
@@ -619,22 +651,21 @@
         }
       }
       if (dom.playAgainButton) dom.playAgainButton.hidden = !showCompletionCard;
-      const canReview = showCompletionCard && (getReviewWords?.().length || 0) > 0;
-      if (dom.reviewWordsButton) dom.reviewWordsButton.hidden = !canReview;
+      const canReview = showCompletionCard && reviewWords.length > 0;
+      dom.reviewWordsButton.hidden = !canReview;
+      dom.reviewWordsButton.textContent = partial ? formatCount(t, "review_pending", reviewWords.length) : t.review_words;
       if (dom.completionReviewNote) {
         dom.completionReviewNote.hidden = !canReview;
-        if (canReview) dom.completionReviewNote.textContent = isExpiredUnfinished && state.puzzle.definitionMode
-          ? t.review_missed_invitation : t.review_invitation;
+        if (canReview) dom.completionReviewNote.textContent = partial ? t.review_missed_invitation : t.review_invitation;
       }
       if (dom.viewBoardButton) dom.viewBoardButton.hidden = !showCompletionCard;
-      if (dom.viewResultButton) dom.viewResultButton.hidden = !((isComplete || isExpiredUnfinished) && state.completionDismissed);
+      if (dom.viewResultButton) dom.viewResultButton.hidden = !(hasResult && state.completionDismissed);
       if (dom.pauseButton) {
         const showPause = Boolean(
           state.puzzle.timerDuration > 0 &&
           state.mode === "student" &&
           state.studentSessionStarted &&
-          !state.timerExpired &&
-          !isComplete
+          !hasResult
         );
         dom.pauseButton.hidden = !showPause;
         const pauseLabel = dom.pauseButton.querySelector(".button-label");
@@ -646,6 +677,9 @@
       if (dom.gridContainer) dom.gridContainer.classList.toggle("is-paused", state.mode === "student" && state.timerPaused);
       if (dom.boardStatus && state.mode === "teacher") {
         dom.boardStatus.textContent = t.board_status_solution;
+        dom.boardStatus.className = "board-status";
+      } else if (dom.boardStatus && state.finishedEarly) {
+        dom.boardStatus.textContent = t.finish_done;
         dom.boardStatus.className = "board-status";
       } else if (dom.boardStatus && state.boardFlash && Date.now() < state.boardFlash.expires) {
         dom.boardStatus.textContent = state.boardFlash.text;

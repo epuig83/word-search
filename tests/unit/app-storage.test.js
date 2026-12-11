@@ -86,7 +86,7 @@ test("loadCustomSamples returns an empty collection for malformed JSON", () => {
 
 const draft = {
   lang: "ca", title: "Work in progress", words: "gat\ng\n", difficulty: "easy",
-  size: "8", timer: "0", hints: "-1", definitionMode: false, formTemplate: "",
+  size: "8", timer: "0", hints: "-1", definitionMode: false, keepAccents: false, formTemplate: "",
 };
 
 test("draft recovery preserves incomplete input and excludes unrelated personal fields", () => {
@@ -94,6 +94,20 @@ test("draft recovery preserves incomplete input and excludes unrelated personal 
   assert.equal(storageModule.saveDraft({ ...draft, studentName: "Ada", teacherPin: "9876" }, storage), true);
   assert.deepEqual(storageModule.loadDraft(storage), draft);
   assert.equal(storage.getItem(storageModule.DRAFT_STORAGE_KEY).includes("Ada"), false);
+});
+
+test("vocabulary language survives draft edits and comes from the snapshot on older activities", () => {
+  const storage = createMemoryStorage();
+  const key = core.encodePuzzleConfig({
+    title: "El cielo", words: "sol", lang: "es", size: "3", difficulty: "easy",
+    gridRows: ["SOL", "XXX", "XXX"], placementPaths: ["0.0,0.1,0.2"],
+  });
+  assert.equal(storageModule.saveActivity({ key, form: draft }, storage), true);
+  assert.equal(storageModule.loadActivity(storage).form.sourceLang, "es");
+  assert.equal(storageModule.loadActivity(storage).form.lang, "ca");
+  const edited = { ...draft, words: "sol\nluna", sourceLang: "es" };
+  assert.equal(storageModule.saveDraft(edited, storage), true);
+  assert.deepEqual(storageModule.loadDraft(storage), edited);
 });
 
 test("invalid drafts and activities fail closed without throwing", () => {

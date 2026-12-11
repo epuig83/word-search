@@ -26,15 +26,21 @@
   const SAMPLE_DIFFICULTIES = new Set(["easy", "medium", "hard"]);
   const SAMPLE_SIZES = new Set(["auto", "8", "10", "12", "14", "16"]);
   const SHARED_PUZZLE_VERSION = 3;
+  // Only activities that distinguish accented vowels need a new snapshot format.
+  const ACCENTED_PUZZLE_VERSION = 4;
   const MAX_SHARED_BYTES = 64 * 1024;
 
   function createEmptyCustomSamples() {
     return { ca: [], es: [], en: [] };
   }
 
-  function normalizeWord(value) {
+  function spellingVersion(keepAccents) {
+    return keepAccents ? ACCENTED_PUZZLE_VERSION : SHARED_PUZZLE_VERSION;
+  }
+
+  function normalizeWord(value, keepAccents = false) {
     // Keep Ñ and Ç as letters, including when pasted as separate combining marks.
-    return String(value ?? "")
+    const letters = String(value ?? "")
       .normalize("NFC")
       .toUpperCase()
       // The one-character Catalan Ŀ has no decomposition; keep its L.
@@ -42,11 +48,12 @@
       // Ligatures have no NFD decomposition, so spell them out instead of dropping them.
       .replace(/Œ/g, "OE")
       .replace(/Æ/g, "AE")
-      .replace(/Ñ/g, "\u0000")
       .normalize("NFD")
-      .replace(/C\u0327/g, "Ç")
-      .split("\u0000").join("Ñ")
-      .replace(/[^A-ZÑÇ]/g, "");
+      .replace(/N\u0303/g, "Ñ")
+      .replace(/C\u0327/g, "Ç");
+    if (!keepAccents) return letters.replace(/[^A-ZÑÇ]/g, "");
+    // Each vowel, including a pasted combining accent, occupies one grid cell.
+    return (letters.match(/[AEIOU][\u0300\u0301\u0302\u0308]?|[A-ZÑÇ]/g) || []).join("").normalize("NFC");
   }
 
   // A "word: definition" line is one entry, so its definition may contain commas.
@@ -69,7 +76,7 @@
     const words = [];
     const seen = new Set();
     for (const { word, definition } of splitWordEntries(rawText)) {
-      const spelling = normalizeWord(word);
+      const spelling = normalizeWord(word, version === ACCENTED_PUZZLE_VERSION);
       // Earlier boards placed C and saved progress under that same spelling.
       const cleaned = version < 3 ? spelling.replace(/Ç/g, "C") : spelling;
       if (cleaned.length >= 2 && !seen.has(cleaned)) {
@@ -129,12 +136,12 @@
     return grid.map(row => row.join(""));
   }
 
-  function parseGridRows(rawRows) {
+  function parseGridRows(rawRows, keepAccents = false) {
     if (!Array.isArray(rawRows) || rawRows.length < 3 || rawRows.length > MAX_GRID_SIZE) {
       return null;
     }
 
-    const normalizedRows = rawRows.map(row => typeof row === "string" ? normalizeWord(row) : "");
+    const normalizedRows = rawRows.map(row => typeof row === "string" ? normalizeWord(row, keepAccents) : "");
     const size = normalizedRows.length;
     if (normalizedRows.some(row => row.length !== size)) {
       return null;
@@ -184,22 +191,46 @@
     return Array.from({ length: size }, () => Array(size).fill(""));
   }
 
+  // Give each accented vowel used in the answers a second possible location
+  // when space permits. Only unused cells can receive these letters.
+  function addAccentFillers(grid, random) {
+    const accents = new Set();
+    const free = [];
+    grid.forEach((row, r) => row.forEach((letter, c) => {
+      if (!letter) free.push({ row: r, col: c });
+      else if (/[^A-ZÑÇ]/u.test(letter)) accents.add(letter);
+    }));
+    for (const accent of accents) {
+      if (!free.length) break;
+      const index = Math.floor(random() * free.length);
+      const [cell] = free.splice(index, 1);
+      grid[cell.row][cell.col] = accent;
+    }
+  }
+
+  const easyDirections = [{ row: 0, col: 1 }, { row: 1, col: 0 }];
+  const mediumDirections = [...easyDirections, { row: 1, col: 1 }];
+  const directionsByDifficulty = {
+    easy: easyDirections,
+    medium: mediumDirections,
+    hard: [...mediumDirections, { row: 1, col: -1 }, { row: 0, col: -1 },
+      { row: -1, col: 0 }, { row: -1, col: -1 }, { row: -1, col: 1 }],
+  };
+
+  // A saved grid can contain paths outside its stated difficulty. Describe a
+  // level that covers them all while keeping the teacher's original settings.
+  function directionsForSnapshot(difficulty, placements) {
+    const levels = Object.keys(directionsByDifficulty);
+    return levels.slice(levels.indexOf(difficulty)).find(level => placements.every(({ cells: [start, next] }) =>
+      directionsByDifficulty[level].some(({ row, col }) => row === next.row - start.row && col === next.col - start.col)));
+  }
+
   // Both entry points consume the same placement algorithm. A row is a small,
   // bounded unit of work, including on the largest supported board.
   function* puzzleSteps(words, requestedSize, difficultyKey, metadata, options = {}) {
     const random = options.random || Math.random;
     const size = requestedSize === "auto" ? calculateAutoSize(words) : Number(requestedSize);
-    const directions = [{ row: 0, col: 1 }, { row: 1, col: 0 }];
-    if (difficultyKey !== "easy") directions.push({ row: 1, col: 1 });
-    if (difficultyKey === "hard") {
-      directions.push(
-        { row: 1, col: -1 },
-        { row: 0, col: -1 },
-        { row: -1, col: 0 },
-        { row: -1, col: -1 },
-        { row: -1, col: 1 }
-      );
-    }
+    const directions = directionsByDifficulty[difficultyKey] || mediumDirections;
 
     const tooLong = words.find(w => w.cleaned.length > size);
     if (tooLong) throw new Error(`WORD_TOO_LONG:${tooLong.display}`);
@@ -258,6 +289,7 @@
 
       if (!success) continue;
 
+      if (metadata?.keepAccents && difficultyKey !== "easy") addAccentFillers(grid, random);
       const fillerLetters = fillerLettersForLang(metadata?.sourceLang);
       for (let row = 0; row < size; row++) {
         for (let col = 0; col < size; col++) {
@@ -318,7 +350,7 @@
   }
 
   function buildPuzzleFromSnapshotData(words, config, metadata) {
-    const grid = parseGridRows(config.gridRows);
+    const grid = parseGridRows(config.gridRows, config.version === ACCENTED_PUZZLE_VERSION);
     if (!grid || !Array.isArray(config.placementPaths) || config.placementPaths.length !== words.length) {
       throw new Error("invalid_snapshot");
     }
@@ -347,7 +379,75 @@
       requestedSize: config.requestedSize,
       words,
       difficulty: config.difficulty,
+      directionLevel: directionsForSnapshot(config.difficulty, placements),
     };
+  }
+
+  function restorePuzzleSnapshot(config) {
+    if (!config) throw new Error("invalid_snapshot");
+    const { words } = parseWords(config.words, config.version);
+    if (!words.length || (config.definitionMode && words.some(word => !word.definition))) {
+      throw new Error("invalid_snapshot");
+    }
+    const keepAccents = config.version === ACCENTED_PUZZLE_VERSION;
+    return buildPuzzleFromSnapshotData(words, config, {
+      title: config.title,
+      shareVersion: config.version < 3 ? 2 : spellingVersion(keepAccents),
+      keepAccents,
+      timerDuration: config.timer,
+      hintsAllowed: config.hints,
+      definitionMode: config.definitionMode,
+      sourceLang: config.lang,
+    });
+  }
+
+  function placementSignature(puzzle) {
+    return JSON.stringify(puzzle.placements.map(placement => [
+      placement.wordId,
+      placement.cells.map(cell => `${cell.row}.${cell.col}`).sort(),
+    ]).sort((a, b) => a[0].localeCompare(b[0])));
+  }
+
+  // A is the worksheet itself. Store only the letters and positions of B–D.
+  function serializePrintBatch(models, count, solutions) {
+    return {
+      count, solutions,
+      variants: models.slice(1).map(model => ({
+        gridRows: serializeGridRows(model.grid),
+        placementPaths: model.placements.map(placement => serializePlacementCells(placement.cells)),
+      })),
+    };
+  }
+
+  function restorePrintBatch(puzzle, batch) {
+    const variants = batch?.variants;
+    if (!Array.isArray(variants) || variants.length < 1 || variants.length > 3 ||
+        !Number.isInteger(batch.count) || batch.count < 2 || batch.count > variants.length + 1 ||
+        typeof batch.solutions !== "boolean") throw new Error("invalid_snapshot");
+    const models = [puzzle];
+    const grids = new Set([JSON.stringify(puzzle.grid)]);
+    const paths = new Set([placementSignature(puzzle)]);
+    for (const variant of variants) {
+      if (variant?.gridRows?.length !== puzzle.actualSize || variant.placementPaths?.length !== puzzle.words.length) {
+        throw new Error("invalid_snapshot");
+      }
+      const model = buildPuzzleFromSnapshotData(puzzle.words, {
+        version: puzzle.shareVersion ?? spellingVersion(puzzle.keepAccents),
+        difficulty: puzzle.difficulty,
+        requestedSize: String(puzzle.actualSize),
+        gridRows: variant.gridRows,
+        placementPaths: variant.placementPaths,
+      }, puzzle);
+      const grid = JSON.stringify(model.grid);
+      const path = placementSignature(model);
+      if (grids.has(grid) || paths.has(path) || model.directionLevel !== puzzle.difficulty) {
+        throw new Error("invalid_snapshot");
+      }
+      models.push(model);
+      grids.add(grid);
+      paths.add(path);
+    }
+    return models;
   }
 
   function encodeBase64(value) {
@@ -474,6 +574,7 @@
     SAMPLE_DIFFICULTIES,
     SAMPLE_SIZES,
     SHARED_PUZZLE_VERSION,
+    spellingVersion,
     MAX_SHARED_BYTES,
     MAX_DEFINITION_LENGTH,
     createEmptyCustomSamples,
@@ -496,6 +597,10 @@
     buildPuzzleData,
     buildPuzzleDataAsync,
     buildPuzzleFromSnapshotData,
+    restorePuzzleSnapshot,
+    placementSignature,
+    serializePrintBatch,
+    restorePrintBatch,
     encodePuzzleConfig,
     decodePuzzleConfig,
     parseFormEntries,

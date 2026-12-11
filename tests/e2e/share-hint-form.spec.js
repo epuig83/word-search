@@ -391,7 +391,7 @@ test("send-results blocks with an inline message when the device is offline", as
 
   await context.setOffline(true);
   await page.locator("#send-results-button").click();
-  await expect(page.locator("#board-status")).toContainText(/no hi ha internet|no internet|no hay internet/i);
+  await expect(page.locator("#result-feedback")).toContainText(/no hi ha internet|no internet|no hay internet/i);
   // The offline check runs before the name prompt: nothing to type, nothing sent.
   await expect(page.locator("#student-name-modal")).toBeHidden();
   await expect.poll(() => page.evaluate(() => window.__openedUrls.length)).toBe(0);

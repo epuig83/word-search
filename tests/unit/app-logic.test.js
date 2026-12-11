@@ -209,6 +209,30 @@ test("saved and imported beginner samples preserve size, short words and unlimit
   assert.equal(imported.hintsAllowed, -1);
 });
 
+test("importing an accent practice template keeps both accented words and their clues", () => {
+  const words = "mes: Una part de l’any\nmés: Una quantitat superior";
+  const template = { title: "Accents", words, sourceLang: "ca" };
+  assert.equal(sanitizeStoredSample(template), null);
+  const saved = sanitizeStoredSample({ ...template, keepAccents: true });
+  assert.equal(saved.words, words);
+  assert.deepEqual(sanitizeStoredSample(JSON.parse(JSON.stringify(saved))), saved);
+});
+
+test("a one-word worksheet keeps legacy letters, its result form and its original placement", () => {
+  const formTemplate = "https://docs.google.com/forms/d/e/test/viewform?entry.1=&entry.2=&entry.3=";
+  const snapshot = core.encodePuzzleConfig({
+    version: 2, title: "Cos", words: "braç", difficulty: "easy", size: "4", lang: "ca", timer: 0, hints: 0,
+    gridRows: ["XXXX", "BRAC", "XXXX", "XXXX"], placementPaths: ["1.0,1.1,1.2,1.3"], formTemplate,
+  });
+  const sheet = sanitizeStoredSample({ id: "arm", snapshot });
+  assert.deepEqual(sheet, { id: "arm", title: "Cos", sourceLang: "ca", snapshot, formTemplate });
+  const restored = core.restorePuzzleSnapshot(core.decodePuzzleConfig(sheet.snapshot));
+  assert.equal(restored.words[0].display, "braç");
+  assert.equal(restored.words[0].id, "BRAC");
+  assert.deepEqual(core.serializeGridRows(restored.grid), ["XXXX", "BRAC", "XXXX", "XXXX"]);
+  assert.equal(core.serializePlacementCells(restored.placements[0].cells), "1.0,1.1,1.2,1.3");
+});
+
 test("sanitizeStoredSample defaults invalid difficulty to easy", () => {
   const result = sanitizeStoredSample({
     title: "Test",

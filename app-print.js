@@ -7,12 +7,7 @@
 })(typeof globalThis !== "undefined" ? globalThis : this, function (core) {
   "use strict";
 
-  function placementSignature(puzzle) {
-    return JSON.stringify(puzzle.placements.map(placement => [
-      placement.wordId,
-      placement.cells.map(cell => `${cell.row}.${cell.col}`).sort(),
-    ]).sort((a, b) => a[0].localeCompare(b[0])));
-  }
+  const { placementSignature } = core;
 
   async function buildVariantBatch(puzzle, count, {
     previous = [],
@@ -44,6 +39,7 @@
             timerDuration: puzzle.timerDuration,
             hintsAllowed: puzzle.hintsAllowed,
             definitionMode: puzzle.definitionMode,
+            keepAccents: puzzle.keepAccents,
           }, { cancelled, yieldTask: yieldFrame });
         } catch (error) {
           if (error.message === "CANCELLED") throw error;
@@ -62,7 +58,10 @@
     return models;
   }
 
-  function createPrintController({ getPuzzle, getTranslations, isCurrentActivityReady, requireCurrentActivity, openModal, closeModal, trapModalFocus }) {
+  function createPrintController({
+    getPuzzle, getSavedBatch, saveBatch, getTranslations, isCurrentActivityReady, requireCurrentActivity,
+    openModal, closeModal, trapModalFocus,
+  }) {
     const modal = document.querySelector("#variants-modal");
     const form = document.querySelector("#variants-form");
     const countInput = document.querySelector("#variants-count");
@@ -71,6 +70,7 @@
     const print = document.querySelector("#variants-print");
     const close = document.querySelector("#variants-close");
     const status = document.querySelector("#variants-status");
+    const saveStatus = document.querySelector("#variants-save-status");
     const preview = document.querySelector("#variants-preview");
     const root = document.querySelector("#variant-print-root");
     let source = null;
@@ -133,7 +133,9 @@
       if (!solution) {
         const meta = element("div", "variant-meta");
         meta.append(element("span", "", `${t.print_name_label}:`), element("span", "", `${t.print_date_label}:`));
-        sheet.append(meta, element("p", "variant-instructions", puzzle.definitionMode ? t.print_definitions : t.print_instructions));
+        const instructions = puzzle.definitionMode ? t.print_definitions : t.print_instructions;
+        const directions = t[`directions_${puzzle.directionLevel || puzzle.difficulty}`];
+        sheet.append(meta, element("p", "variant-instructions", `${instructions} ${directions}`));
       }
       const answers = new Set(solution ? puzzle.placements.flatMap(placement => placement.cells.map(cell => `${cell.row}.${cell.col}`)) : []);
       const grid = element("div", "variant-grid");
@@ -199,6 +201,19 @@
       return true;
     }
 
+    function currentBatch() {
+      if (source !== getPuzzle() || models.length < 2) return null;
+      return core.serializePrintBatch(models, Math.min(Number(countInput.value), models.length), solutionsInput.checked);
+    }
+
+    function rememberBatch() {
+      // Saving a worksheet is explicit. Only extend a worksheet that already
+      // contains this exact board, never another one with the same title.
+      const message = saveBatch(currentBatch());
+      saveStatus.textContent = getTranslations()[message];
+      saveStatus.hidden = false;
+    }
+
     function showPreview() {
       const count = Number(countInput.value);
       ready = source === getPuzzle() && models.length >= count;
@@ -237,18 +252,24 @@
       if (!getPuzzle() || !requireCurrentActivity()) return;
       if (source !== getPuzzle()) {
         source = getPuzzle();
-        models = [];
-        countInput.value = "2";
-        solutionsInput.checked = true;
+        const batch = getSavedBatch();
+        models = batch ? core.restorePrintBatch(source, batch) : [];
+        countInput.value = String(batch?.count ?? 2);
+        solutionsInput.checked = batch?.solutions ?? true;
       }
+      saveStatus.hidden = true;
       // Safari does not focus a button on pointer activation. Record the actual
       // launcher so closing the dialog restores a useful place in every engine.
       event.currentTarget.focus({ preventScroll: true });
       openModal(modal, countInput);
       showPreview();
     });
-    countInput.addEventListener("change", showPreview);
-    solutionsInput.addEventListener("change", showPreview);
+    function changeOptions() {
+      saveStatus.hidden = true;
+      showPreview();
+    }
+    countInput.addEventListener("change", changeOptions);
+    solutionsInput.addEventListener("change", changeOptions);
     close.addEventListener("click", dismiss);
     modal.addEventListener("click", event => { if (event.target === modal) dismiss(); });
     modal.addEventListener("keydown", event => {
@@ -260,6 +281,7 @@
       if (busy || !requireCurrentActivity() || source !== getPuzzle()) return;
       const current = ++generation;
       setBusy(true);
+      saveStatus.hidden = true;
       ready = false;
       preview.replaceChildren();
       clearPrint();
@@ -277,7 +299,10 @@
         if (result.length > models.length) models = result;
         setBusy(false);
         showPreview();
-        if (ready) print.focus();
+        if (ready) {
+          rememberBatch();
+          if (current === generation) print.focus();
+        }
       } catch (error) {
         if (current === generation && error.message !== "CANCELLED") {
           status.textContent = getTranslations().variants_error;
@@ -296,6 +321,8 @@
         status.textContent = getTranslations().variants_too_large;
         return;
       }
+      rememberBatch();
+      if (!isCurrentActivityReady()) return;
       document.body.dataset.printVariants = "true";
       // Keep the call synchronous with the user's tap for Safari's print dialog.
       try { window.print(); } catch {
@@ -318,6 +345,7 @@
 
     return Object.freeze({
       cancel: dismiss,
+      currentBatch,
       updateLanguage() { if (!modal.hidden && !busy) showPreview(); },
       printSheet,
     });

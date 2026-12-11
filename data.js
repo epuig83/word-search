@@ -56,6 +56,7 @@
         }),
         colors: Object.freeze({
           label: "Colores",
+          definitions: Object.freeze({ naranja: "Color que obtienes al mezclar pintura roja y amarilla." }),
           words: Object.freeze([
             "rojo",
             "azul",
@@ -335,6 +336,7 @@
         }),
         colors: Object.freeze({
           label: "Colors",
+          definitions: Object.freeze({ taronja: "Color que obtens quan barreges pintura vermella i groga." }),
           words: Object.freeze([
             "vermell",
             "blau",
@@ -614,6 +616,7 @@
         }),
         colors: Object.freeze({
           label: "Colours",
+          definitions: Object.freeze({ orange: "The colour you get when you mix red and yellow paint." }),
           words: Object.freeze([
             "red",
             "blue",

@@ -27,7 +27,7 @@
   const {
     SAMPLE_LANGS,
     SAMPLE_SIZES,
-    SHARED_PUZZLE_VERSION,
+    spellingVersion,
     parseWords,
     serializeWords,
     wordListText,
@@ -36,7 +36,7 @@
     serializePlacementCells,
     parsePlacementCells,
     buildPuzzleDataAsync,
-    buildPuzzleFromSnapshotData,
+    restorePuzzleSnapshot,
     encodePuzzleConfig,
     decodePuzzleConfig,
     parseFormEntries,
@@ -85,8 +85,9 @@
 
   // A learning dialog suspends play without changing the pupil's manual pause.
   // Keep the sub-second deadline too: repeatedly opening a dialog must not add time.
-  function openModal(overlay, focusTarget) {
-    if ((overlay === dom.wordDefinitionModal || overlay === dom.hintModal) && overlay.hidden) {
+  function openModal(overlay, focusTarget, { pauseClock = false } = {}) {
+    const learningDialog = overlay === dom.wordDefinitionModal || overlay === dom.hintModal;
+    if ((learningDialog || pauseClock) && overlay.hidden) {
       tickTimer();
       state.learningPause = {
         overlay,
@@ -95,8 +96,10 @@
       };
       stopTimer();
       clearSelection();
-      const note = overlay === dom.wordDefinitionModal ? dom.learningDialogNote : dom.hintTimePaused;
-      note.hidden = !state.learningPause.running;
+      if (learningDialog) {
+        const note = overlay === dom.wordDefinitionModal ? dom.learningDialogNote : dom.hintTimePaused;
+        note.hidden = !state.learningPause.running;
+      }
       saveStudentProgress();
       if (state.workspaceConflict) return;
     }
@@ -127,21 +130,44 @@
     return SAMPLE_PUZZLES[lang] || [];
   }
 
-  function definitionForWord(word, lang) {
+  const librarySpellings = new Map();
+  function definitionForWord(word, lang, keepAccents) {
+    if (word.definition) return word.definition;
+    if (keepAccents) {
+      // The dictionary is indexed without accents. Only offer its clue for a
+      // spelling the library actually uses, e.g. Catalan “mà” (hand).
+      if (!librarySpellings.has(lang)) {
+        const words = Object.values(getVocabularyCategories(lang)).flatMap(category => category.words);
+        for (const sample of getBuiltInSamplePuzzles(lang)) {
+          words.push(...CORE.splitWordEntries(sample.words).map(entry => entry.word));
+        }
+        librarySpellings.set(lang, new Set(words.map(value => CORE.normalizeWord(value, true))));
+      }
+      if (!librarySpellings.get(lang).has(CORE.normalizeWord(word.display, true))) return "";
+    }
     // The displayed spelling also works on older boards where BRAÇ had the ID BRAC.
-    return word.definition || WORD_DEFINITIONS[lang]?.[CORE.normalizeWord(word.display)] || "";
+    return WORD_DEFINITIONS[lang]?.[CORE.normalizeWord(word.display)] || "";
   }
 
-  function readActivityVocabulary(sampleLang) {
+  function setFormSourceLang(lang) {
+    state.formSourceLang = lang;
+    dom.vocabularyLang.value = lang || state.lang;
+    dom.wordsInput.lang = dom.vocabularyLang.value;
+    dom.wordsInput.placeholder = TRANSLATIONS[dom.vocabularyLang.value].field_words_placeholder;
+  }
+
+  function readActivityVocabulary() {
     const text = dom.wordsInput.value;
-    const reviewed = !sampleLang && state.generatedForm?.words === text ? state.puzzle : null;
-    const sourceLang = sampleLang || reviewed?.sourceLang || state.lang;
+    const sourceLang = dom.vocabularyLang.value;
+    const reviewed = state.generatedForm?.words === text && state.puzzle?.sourceLang === sourceLang ? state.puzzle : null;
     // Reparse the teacher's full list with current word IDs, retaining clues by displayed spelling.
-    const { words } = parseWords(text);
-    const reviewedClues = new Map(reviewed?.words.map(word => [word.display, word.definition]));
+    const keepAccents = dom.keepAccents.checked;
+    const { words } = parseWords(text, spellingVersion(keepAccents));
+    const reviewedClues = new Map(reviewed?.keepAccents === keepAccents
+      ? reviewed.words.map(word => [word.display, word.definition]) : []);
     for (const word of words) {
       word.definition ||= reviewedClues.get(word.display) || "";
-      if (dom.definitionMode.checked) word.definition = definitionForWord(word, sourceLang);
+      if (dom.definitionMode.checked) word.definition = definitionForWord(word, sourceLang, keepAccents);
     }
     return { words, sourceLang };
   }
@@ -157,10 +183,6 @@
 
   function getCustomSamplePuzzles(lang) {
     return state.customSamples[lang] || [];
-  }
-
-  function buildPuzzleFromSnapshot(words, config, metadata) {
-    return composePuzzle(buildPuzzleFromSnapshotData(words, config, metadata));
   }
 
   // Play time counts while the board is in play, with or without a countdown:
@@ -202,7 +224,7 @@
 
   function isStudentSessionActive() {
     return Boolean(!state.workspaceConflict && state.puzzle && state.activeTab === "student" && state.mode === "student" &&
-      state.studentSessionStarted && !state.timerExpired && !state.timerPaused);
+      state.studentSessionStarted && !state.timerExpired && !state.finishedEarly && !state.timerPaused);
   }
 
   function canInteractWithPuzzle() {
@@ -239,6 +261,11 @@
       ? t.student_resume_text.replace("{found}", state.foundWordIds.size).replace("{total}", state.puzzle.words.length)
       : state.puzzle?.definitionMode ? t.definition_instructions : t.student_start_text;
     dom.studentStartButton.textContent = resuming ? t.btn_continue : t.btn_start_game;
+    if (resuming && state.finishedEarly) {
+      dom.studentStartTitle.textContent = t.finish_done;
+      dom.studentStartText.textContent = t.completion_score.replace("{found}", state.foundWordIds.size).replace("{total}", state.puzzle.words.length);
+      dom.studentStartButton.textContent = t.btn_view_result;
+    }
     dom.newStudentButton.hidden = !resuming;
     dom.selectionDemo.hidden = resuming || Boolean(state.puzzle?.definitionMode);
     if (dom.studentStartTimer) {
@@ -283,21 +310,25 @@
   }
 
   function revealCompletionMessage() {
-    const focusTarget = dom.sendResultsButton && !dom.sendResultsButton.hidden
-      ? dom.sendResultsButton
-      : dom.playAgainButton || dom.completionMessage;
     requestAnimationFrame(() => {
+      if (dom.completionMessage.hidden || state.activeTab !== "student") return;
       ensureCompletionMessageVisible();
-      // An open dialog keeps focus: behind it, Enter would press "Play again".
-      if (!document.body.classList.contains("has-modal")) focusTarget?.focus({ preventScroll: true });
+      if (!document.body.classList.contains("has-modal")) sessionController.focusResult({ preventScroll: true });
     });
   }
 
-  function expireTimer() {
-    if (state.timerPaused) return;
+  function finishPartialSession(reason) {
+    if (state.workspaceConflict || !state.puzzle || state.finishedEarly || state.timerExpired ||
+        state.foundWordIds.size === state.puzzle.words.length || (reason === "expired" && state.timerPaused)) return;
     stopTimer();
-    state.timerSecondsLeft = 0;
-    state.timerExpired = true;
+    state.timerExpired = reason === "expired";
+    state.finishedEarly = reason === "pupil";
+    if (state.timerExpired) state.timerSecondsLeft = 0;
+    if (state.finishedEarly) {
+      state.hintCell = null;
+      state.hintDirectionCell = null;
+    }
+    state.timerPaused = false;
     state.boardDefinitionWordId = null;
     state.dragSelection = null;
     state.clickAnchor = null;
@@ -305,10 +336,26 @@
     closeModal(dom.hintModal, { restoreFocus: false });
     render();
     saveStudentProgress();
-    if (state.foundWordIds.size < (state.puzzle?.words.length ?? 0)) {
-      revealCompletionMessage();
-      announce(TRANSLATIONS[state.lang].completion_msg_expired);
-    }
+    revealCompletionMessage();
+    if (state.timerExpired) announce(getTranslations().completion_msg_expired);
+  }
+
+  async function finishForToday() {
+    if (!checkWorkspace() || state.mode !== "student" || !state.studentSessionStarted) return;
+    tickTimer();
+    const puzzle = state.puzzle;
+    if (!puzzle || state.timerExpired || state.finishedEarly || state.foundWordIds.size === puzzle.words.length) return;
+    const t = getTranslations();
+    // Safari can leave focus on a grid cell when the pupil taps the finish button.
+    dom.finishTodayButton.focus({ preventScroll: true });
+    const confirmed = await confirmDialog({
+      title: t.finish_today,
+      message: t.finish_confirm.replace("{found}", state.foundWordIds.size).replace("{total}", puzzle.words.length),
+      confirmLabel: t.finish_today,
+      cancelLabel: t.keep_playing,
+      pauseClock: true,
+    });
+    if (confirmed && puzzle === state.puzzle && checkWorkspace()) finishPartialSession("pupil");
   }
 
   function updateTimerDisplay() {
@@ -332,7 +379,7 @@
     const remainingMs = state.timerRemainingMs ?? Math.max(0, totalSeconds * 1000);
     state.timerSecondsLeft = Math.ceil(remainingMs / 1000);
     if (state.timerSecondsLeft <= 0) {
-      expireTimer();
+      finishPartialSession("expired");
       return;
     }
     // Wall-clock deadline so a backgrounded tab (whose 1s ticks get throttled or
@@ -364,7 +411,7 @@
     // tab wakes still fires the one-minute warning and a save exactly once.
     if (prev > 60 && state.timerSecondsLeft <= 60) announce(TRANSLATIONS[state.lang].timer_warning_minute);
     if (state.timerSecondsLeft % 5 === 0 || state.timerSecondsLeft <= 0) saveStudentProgress();
-    if (state.timerSecondsLeft <= 0) expireTimer();
+    if (state.timerSecondsLeft <= 0) finishPartialSession("expired");
   }
 
   function clampFocusedCell(cell) {
@@ -483,6 +530,7 @@
     draftNeedsSave: false,
     deferredTeacherDraft: null,
     generatedForm: null,
+    formSourceLang: null,
     resumeAvailable: false,
     hintStages: {},
     hintDirectionCell: null,
@@ -497,6 +545,7 @@
     elapsedSeconds: 0,
     playStartedAt: null,
     timerExpired: false,
+    finishedEarly: false,
     timerPaused: false,
     studentSessionStarted: false,
     hintsRemaining: 0,
@@ -536,6 +585,7 @@
       dragSelection: null,
       celebrated: false,
       timerExpired: false,
+      finishedEarly: false,
       timerPaused: false,
       studentSessionStarted: false,
       resumeAvailable: false,
@@ -557,6 +607,7 @@
       wrongCells: [],
       hintCell: null,
       completionDismissed: false,
+      resultFeedback: null,
     };
   }
 
@@ -576,7 +627,7 @@
 
   function buildShareConfigFromPuzzle(puzzle, formTemplate = state.formTemplate) {
     return {
-      version: puzzle.shareVersion ?? SHARED_PUZZLE_VERSION,
+      version: puzzle.shareVersion ?? spellingVersion(puzzle.keepAccents),
       title: puzzle.title,
       words: serializeWords(puzzle.words),
       difficulty: puzzle.difficulty,
@@ -619,6 +670,7 @@
       timerRemainingMs: remainingMs,
       elapsedSeconds: elapsedPlayTime(),
       timerExpired: state.timerExpired,
+      finishedEarly: state.finishedEarly,
       hintsRemaining: state.hintsRemaining,
       started: state.studentSessionStarted || state.resumeAvailable,
       hintStages: state.hintStages,
@@ -662,6 +714,7 @@
       state.hintsRemaining = Math.max(0, Math.min(state.puzzle.hintsAllowed, record.hintsRemaining));
     }
     state.timerExpired = Boolean(record.timerExpired) && state.foundWordIds.size < state.puzzle.words.length;
+    state.finishedEarly = record.finishedEarly === true && !state.timerExpired && state.foundWordIds.size < state.puzzle.words.length;
     state.puzzle.words.forEach(word => {
       const stage = record.hintStages?.[word.id];
       if (stage === 1 || stage === 2) state.hintStages[word.id] = stage;
@@ -674,11 +727,11 @@
         if (record.visibleHintLevel === 2 && state.hintStages[selected.wordId] === 2) state.hintDirectionCell = selected.cells[1];
       }
     }
-    if (state.puzzle.definitionMode && !state.timerExpired && !state.hintCell &&
+    if (state.puzzle.definitionMode && !state.timerExpired && !state.finishedEarly && !state.hintCell &&
         state.puzzle.words.some(word => word.id === record.boardDefinitionWordId && !state.foundWordIds.has(word.id))) {
       state.boardDefinitionWordId = record.boardDefinitionWordId;
     }
-    state.resumeAvailable = Boolean(record.started || state.foundWordIds.size || state.timerExpired ||
+    state.resumeAvailable = Boolean(record.started || state.foundWordIds.size || state.timerExpired || state.finishedEarly ||
       state.timerSecondsLeft !== state.puzzle.timerDuration || state.hintsRemaining !== state.puzzle.hintsAllowed ||
       Object.keys(state.hintStages).length);
     if (state.foundWordIds.size === state.puzzle.words.length) state.celebrated = true;
@@ -699,8 +752,14 @@
     learningDialogNote: document.querySelector("#learning-dialog-note"),
     reviewWordsButton: document.querySelector("#review-words-button"),
     completionReviewNote: document.querySelector("#completion-review-note"),
+    completionMissing: document.querySelector("#completion-missing"),
+    completionMissingWords: document.querySelector("#completion-missing-words"),
+    finishTodayButton: document.querySelector("#finish-today-button"),
     wordReviewNext: document.querySelector("#word-review-next"),
     wordReviewProgress: document.querySelector("#word-review-progress"),
+    wordReviewLocation: document.querySelector("#word-review-location"),
+    wordReviewGrid: document.querySelector("#word-review-grid"),
+    wordReviewPath: document.querySelector("#word-review-path"),
     metaDescription: document.querySelector('meta[name="description"]'),
     canonicalLink: document.querySelector('link[rel="canonical"]'),
     ogTitle: document.querySelector('meta[property="og:title"]'),
@@ -716,10 +775,14 @@
     draftStatus: document.querySelector("#draft-status"),
     teacherPendingChanges: document.querySelector("#teacher-pending-changes"),
     teacherReadyNote: document.querySelector("#teacher-ready-note"),
+    accentSetup: document.querySelector("#accent-setup"),
+    saveWorksheetButton: document.querySelector("#save-worksheet-button"),
     titleInput: document.querySelector("#title-input"),
+    vocabularyLang: document.querySelector("#vocabulary-lang"),
     titleError: document.querySelector("#title-error"),
     wordsInput: document.querySelector("#words-input"),
     definitionMode: document.querySelector("#definition-mode"),
+    keepAccents: document.querySelector("#keep-accents"),
     definitionModeHelp: document.querySelector("#definition-mode-help"),
     clearWordsButton: document.querySelector("#clear-words-button"),
     wordsCount: document.querySelector("#words-count"),
@@ -755,6 +818,7 @@
     teacherVariantsButton: document.querySelector("#teacher-variants-button"),
     boardTitle: document.querySelector("#board-title"),
     boardInstructions: document.querySelector("#board-instructions"),
+    printInstructions: document.querySelector("#print-instructions"),
     boardStatus: document.querySelector("#board-status"),
     progressText: document.querySelector("#progress-text"),
     progressBar: document.querySelector("#progress-bar"),
@@ -820,6 +884,7 @@
     formTemplateInput: document.querySelector("#form-template-input"),
     formUrlMapping: document.querySelector("#form-url-mapping"),
     sendResultsButton: document.querySelector("#send-results-button"),
+    resultFeedback: document.querySelector("#result-feedback"),
     studentNameModal: document.querySelector("#student-name-modal"),
     studentNameForm: document.querySelector("#student-name-form"),
     studentNameCancel: document.querySelector("#student-name-cancel"),
@@ -827,6 +892,7 @@
     studentCognomsInput: document.querySelector("#student-cognoms-input"),
     wordDefinitionModal: document.querySelector("#word-definition-modal"),
     wordDefinitionTitle: document.querySelector("#word-definition-title"),
+    wordDefinitionKicker: document.querySelector("#word-definition-kicker"),
     wordDefinitionText: document.querySelector("#word-definition-text"),
     wordDefinitionFound: document.querySelector("#word-definition-found"),
     wordDefinitionClose: document.querySelector("#word-definition-close"),
@@ -855,6 +921,8 @@
   });
   const printController = globalThis.WORD_SEARCH_APP_PRINT.createPrintController({
     getPuzzle: () => state.puzzle,
+    getSavedBatch: () => teacherController.savedWorksheet(puzzleProgressKey(state.puzzle))?.printBatch,
+    saveBatch: batch => teacherController.saveBatch(puzzleProgressKey(state.puzzle), batch),
     getTranslations,
     isCurrentActivityReady,
     requireCurrentActivity,
@@ -869,11 +937,11 @@
 
   function getDefinitionTextForWordId(wordId) {
     const word = findPuzzleWordById(wordId);
-    return word ? definitionForWord(word, getPuzzleSourceLang()) : "";
+    return word ? definitionForWord(word, getPuzzleSourceLang(), state.puzzle.keepAccents) : "";
   }
 
   function isAnswerHidden(wordId) {
-    return state.puzzle.definitionMode && state.mode !== "teacher" && !state.foundWordIds.has(wordId) &&
+    return state.puzzle.definitionMode && !state.finishedEarly && state.mode !== "teacher" && !state.foundWordIds.has(wordId) &&
       !(state.timerExpired && state.reviewWordIds.includes(wordId));
   }
 
@@ -906,7 +974,8 @@
     const voice = findSpeechVoice(getPuzzleSourceLang());
     if (!word || !voice) return;
     const definition = getDefinitionTextForWordId(word.id);
-    const utterance = new SpeechSynthesisUtterance(isAnswerHidden(word.id) ? definition : `${word.display}. ${definition}`);
+    const text = isAnswerHidden(word.id) ? definition : [word.display, definition].filter(Boolean).join(". ");
+    const utterance = new SpeechSynthesisUtterance(text);
     utterance.voice = voice;
     utterance.lang = voice.lang;
     speechSynthesis.cancel();
@@ -914,16 +983,12 @@
   }
 
   function closeWordDefinitionModal(options) {
-    const reviewing = state.reviewWordIds.length > 0;
     globalThis.speechSynthesis?.cancel();
     state.activeDefinitionWordId = null;
     state.reviewWordIds = [];
     state.reviewIndex = 0;
     resetWordDefinitionModalContent();
     closeModal(dom.wordDefinitionModal, options);
-    // Safari does not focus buttons on a pointer click; return to the review's
-    // explicit entry point rather than whichever board cell happened to have focus.
-    if (reviewing && options?.restoreFocus !== false && !state.workspaceConflict) dom.reviewWordsButton.focus();
   }
 
   function renderDefinitionHint(wordId, reviewing) {
@@ -948,20 +1013,35 @@
     if (!dom.wordDefinitionModal || !state.activeDefinitionWordId) return;
     const word = findPuzzleWordById(state.activeDefinitionWordId);
     const definitionText = getDefinitionTextForWordId(state.activeDefinitionWordId);
-    if (!word || !definitionText) {
+    const reviewing = state.reviewWordIds.length > 0;
+    if (!word || (!definitionText && !reviewing)) {
       closeWordDefinitionModal({ restoreFocus: false });
       return;
     }
     const hiddenAnswer = isAnswerHidden(word.id);
     dom.wordDefinitionTitle.textContent = hiddenAnswer ? getTranslations().definition_question : word.display;
     dom.wordDefinitionText.textContent = definitionText;
+    dom.wordDefinitionKicker.hidden = !definitionText;
+    dom.wordDefinitionText.hidden = !definitionText;
     dom.wordDefinitionTitle.lang = hiddenAnswer ? state.lang : getPuzzleSourceLang();
     dom.wordDefinitionText.lang = getPuzzleSourceLang();
     if (dom.wordDefinitionListen) dom.wordDefinitionListen.hidden = !findSpeechVoice(getPuzzleSourceLang());
     if (dom.wordDefinitionFound) {
       dom.wordDefinitionFound.hidden = !state.foundWordIds.has(word.id);
     }
-    const reviewing = state.reviewWordIds.length > 0;
+    const showLocation = reviewing && !state.foundWordIds.has(word.id);
+    dom.wordReviewLocation.hidden = !showLocation;
+    if (showLocation) {
+      const { cells } = state.puzzle.placements.find(placement => placement.wordId === word.id);
+      renderPreviewGrid(dom.wordReviewGrid, cells);
+      const first = cells[0];
+      const last = cells[cells.length - 1];
+      dom.wordReviewPath.textContent = getTranslations().review_path
+        .replace("{r1}", first.row + 1).replace("{c1}", first.col + 1)
+        .replace("{r2}", last.row + 1).replace("{c2}", last.col + 1);
+    }
+    dom.wordDefinitionModal.setAttribute("aria-describedby", showLocation
+      ? "word-definition-text word-review-path" : "word-definition-text");
     renderDefinitionHint(word.id, reviewing);
     dom.wordDefinitionSearch.hidden = !hiddenAnswer || !isStudentSessionActive() || reviewing;
     dom.wordReviewProgress.hidden = !reviewing;
@@ -979,31 +1059,43 @@
 
   function getReviewWords() {
     const puzzle = state.puzzle;
-    if (!puzzle || (!state.timerExpired && state.foundWordIds.size !== puzzle.words.length)) return [];
-    const missedOnly = puzzle.definitionMode && state.timerExpired;
-    return puzzle.words
-      .filter(word => (!missedOnly || !state.foundWordIds.has(word.id)) && getDefinitionTextForWordId(word.id))
-      .sort((a, b) => (state.hintStages[b.id] || 0) - (state.hintStages[a.id] || 0))
-      .slice(0, 2);
+    if (!puzzle || (!state.finishedEarly && !state.timerExpired && state.foundWordIds.size !== puzzle.words.length)) return [];
+    const partial = state.foundWordIds.size < puzzle.words.length;
+    const words = puzzle.words
+      .filter(word => partial ? !state.foundWordIds.has(word.id) : getDefinitionTextForWordId(word.id))
+      .sort((a, b) => (state.hintStages[b.id] || 0) - (state.hintStages[a.id] || 0));
+    return partial ? words : words.slice(0, 2);
   }
 
   function openWordDefinition(wordId, { review = false } = {}) {
     if (!state.puzzle) return;
-    const definitionText = getDefinitionTextForWordId(wordId);
-    if (!definitionText) return;
+    if (!review && !getDefinitionTextForWordId(wordId)) return;
     if (!review) {
       state.reviewWordIds = [];
       state.reviewIndex = 0;
     }
     state.activeDefinitionWordId = wordId;
     renderWordDefinitionModal();
-    openModal(dom.wordDefinitionModal, dom.wordDefinitionSearch.hidden ? dom.wordDefinitionClose : dom.wordDefinitionSearch);
+    const focusTarget = review ? dom.wordDefinitionTitle
+      : dom.wordDefinitionSearch.hidden ? dom.wordDefinitionClose : dom.wordDefinitionSearch;
+    openModal(dom.wordDefinitionModal, focusTarget);
   }
 
-  dom.reviewWordsButton.addEventListener("click", () => {
-    state.reviewWordIds = getReviewWords().map(word => word.id);
-    state.reviewIndex = 0;
-    if (state.reviewWordIds.length) openWordDefinition(state.reviewWordIds[0], { review: true });
+  function startWordReview(trigger, wordId) {
+    const ids = getReviewWords().map(word => word.id);
+    const index = wordId ? ids.indexOf(wordId) : 0;
+    if (!ids[index]) return;
+    state.reviewWordIds = ids;
+    state.reviewIndex = index;
+    // Safari does not focus a tapped button. Give the dialog the exact
+    // return target, including an individual word inside the open list.
+    trigger.focus({ preventScroll: true });
+    openWordDefinition(state.reviewWordIds[state.reviewIndex], { review: true });
+  }
+  dom.reviewWordsButton.addEventListener("click", event => startWordReview(event.currentTarget));
+  dom.completionMissingWords.addEventListener("click", event => {
+    const button = event.target.closest("button[data-word-id]");
+    if (button) startWordReview(button, button.dataset.wordId);
   });
   dom.wordReviewNext.addEventListener("click", () => {
     if (state.reviewIndex >= state.reviewWordIds.length - 1) {
@@ -1013,30 +1105,14 @@
     globalThis.speechSynthesis?.cancel();
     state.activeDefinitionWordId = state.reviewWordIds[++state.reviewIndex];
     renderWordDefinitionModal();
-    dom.wordDefinitionTitle.tabIndex = -1;
     dom.wordDefinitionTitle.focus();
   });
 
-  let previewPuzzle = null;
-  let previewLanguage = null;
-  let previewSolution = false;
-  function renderTeacherPreview({ force = false } = {}) {
-    if (!state.puzzle) return;
-    const changed = previewPuzzle !== state.puzzle;
-    if (changed) {
-      previewSolution = false;
-      dom.teacherPreview.open = true;
-    }
-    if (!changed && previewLanguage === state.lang && !force) return;
-    previewPuzzle = state.puzzle;
-    previewLanguage = state.lang;
-    const t = getTranslations();
-    const solution = new Set(previewSolution ? state.puzzle.placements.flatMap(placement =>
-      placement.cells.map(cell => `${cell.row}:${cell.col}`)) : []);
-    dom.teacherPreviewGrid.style.setProperty("--preview-size", state.puzzle.actualSize);
-    dom.teacherPreviewGrid.setAttribute("aria-label", t.teacher_preview);
-    dom.teacherPreviewGrid.lang = getPuzzleSourceLang();
-    dom.teacherPreviewGrid.replaceChildren(...state.puzzle.grid.map((letters, row) => {
+  function renderPreviewGrid(container, highlightedCells) {
+    const solution = new Set(highlightedCells.map(cell => `${cell.row}:${cell.col}`));
+    container.style.setProperty("--preview-size", state.puzzle.actualSize);
+    container.lang = getPuzzleSourceLang();
+    container.replaceChildren(...state.puzzle.grid.map((letters, row) => {
       const line = document.createElement("div");
       line.setAttribute("role", "row");
       letters.forEach((letter, col) => {
@@ -1049,6 +1125,27 @@
       });
       return line;
     }));
+  }
+
+  let previewPuzzle = null;
+  let previewLanguage = null;
+  let previewSolution = false;
+  function renderTeacherPreview({ force = false } = {}) {
+    if (!state.puzzle) return;
+    const changed = previewPuzzle !== state.puzzle;
+    if (changed) {
+      dom.teacherReadyNote.dataset.t = "teacher_ready_note";
+      dom.teacherReadyNote.textContent = getTranslations().teacher_ready_note;
+      previewSolution = false;
+      dom.teacherPreview.open = true;
+    }
+    if (!changed && previewLanguage === state.lang && !force) return;
+    previewPuzzle = state.puzzle;
+    previewLanguage = state.lang;
+    const t = getTranslations();
+    const solution = previewSolution ? state.puzzle.placements.flatMap(placement => placement.cells) : [];
+    dom.teacherPreviewGrid.setAttribute("aria-label", t.teacher_preview);
+    renderPreviewGrid(dom.teacherPreviewGrid, solution);
     dom.teacherPreviewWords.lang = getPuzzleSourceLang();
     dom.teacherPreviewWords.replaceChildren(...state.puzzle.words.map(word => {
       const item = document.createElement("li");
@@ -1065,7 +1162,7 @@
 
   // Promise-based replacement for window.confirm: resolves true/false and reuses
   // the shared modal controller (focus trap, restore, Escape/overlay to cancel).
-  function confirmDialog({ title, message, confirmLabel, cancelLabel } = {}) {
+  function confirmDialog({ title, message, confirmLabel, cancelLabel, pauseClock = false } = {}) {
     const overlay = dom.confirmModal;
     const t = TRANSLATIONS[state.lang];
     if (!overlay || !dom.confirmModalConfirm || !dom.confirmModalCancel) {
@@ -1099,7 +1196,7 @@
       dom.confirmModalCancel.addEventListener("click", onCancel);
       overlay.addEventListener("click", onOverlayClick);
       overlay.addEventListener("keydown", onKeydown);
-      openModal(overlay, dom.confirmModalConfirm);
+      openModal(overlay, pauseClock ? dom.confirmModalCancel : dom.confirmModalConfirm, { pauseClock });
     });
   }
 
@@ -1111,6 +1208,7 @@
       .replace("{difficulty}", difficultyLabel)];
     if (puzzle.timerDuration > 0) parts.push(formatTimerSummary(puzzle.timerDuration, t));
     if (puzzle.definitionMode) parts.push(t.definition_mode);
+    if (puzzle.keepAccents) parts.push(t.keep_accents);
     // Unlimited hints are the default; a limit is worth confirming before class.
     if (puzzle.hintsAllowed !== -1) parts.push(`${t.hints_label}: ${formatHintsSummary(puzzle.hintsAllowed, t)}`);
     return parts.join(" · ");
@@ -1139,14 +1237,16 @@
     renderTeacherPreview();
     dom.teacherPendingChanges.hidden = !pending;
     dom.teacherReadyNote.hidden = pending;
+    dom.accentSetup.hidden = pending || !state.puzzle.keepAccents;
     dom.teacherReadyCard.classList.toggle("has-pending-changes", pending);
-    [dom.teacherOpenStudentButton, dom.teacherShareButton, dom.teacherPrintButton, dom.teacherPrintSolutionButton, dom.teacherVariantsButton]
+    [dom.teacherOpenStudentButton, dom.teacherShareButton, dom.teacherPrintButton, dom.teacherPrintSolutionButton, dom.teacherVariantsButton, dom.saveWorksheetButton]
       .forEach(button => { if (button) button.disabled = pending || state.generating || state.workspaceConflict; });
   }
 
   function readTeacherForm() {
     return {
       lang: state.lang,
+      sourceLang: state.formSourceLang || (dom.wordsInput.value.trim() ? dom.vocabularyLang.value : undefined),
       title: dom.titleInput.value,
       words: dom.wordsInput.value,
       difficulty: dom.difficultyInput.value,
@@ -1154,6 +1254,7 @@
       timer: dom.timerInput.value,
       hints: dom.hintsInput.value,
       definitionMode: dom.definitionMode.checked,
+      keepAccents: dom.keepAccents.checked,
       formTemplate: dom.formTemplateInput.value,
     };
   }
@@ -1185,7 +1286,23 @@
       );
   }
 
+  function legacyDraftLanguage(form) {
+    if (!form.words.trim()) return null;
+    const previous = state.generatedForm;
+    if (previous && state.puzzle) {
+      if (previous.words === form.words) return state.puzzle.sourceLang;
+      // Old drafts recorded only the menu language. Match an edited list to
+      // its reviewed sheet by both title and vocabulary before using its language.
+      if (previous.title === form.title) {
+        const original = new Set(state.puzzle.words.map(word => word.display));
+        if (CORE.splitWordEntries(form.words).some(entry => original.has(entry.word))) return state.puzzle.sourceLang;
+      }
+    }
+    return form.lang;
+  }
+
   function writeTeacherForm(form) {
+    setFormSourceLang(form.sourceLang || legacyDraftLanguage(form));
     dom.titleInput.value = form.title;
     dom.wordsInput.value = form.words;
     dom.difficultyInput.value = form.difficulty;
@@ -1193,6 +1310,7 @@
     dom.timerInput.value = form.timer;
     dom.hintsInput.value = form.hints;
     dom.definitionMode.checked = form.definitionMode === true;
+    dom.keepAccents.checked = form.keepAccents === true;
     dom.formTemplateInput.value = form.formTemplate;
     syncFormTemplateFeedback();
     syncDifficultyPresetState();
@@ -1260,6 +1378,7 @@
     if (state.restoring || state.activeTab !== "teacher") return;
     // The library search field sits inside the panel but belongs to its own form.
     if (event && event.target.form !== dom.form) return;
+    if (!state.formSourceLang && dom.wordsInput.value.trim()) setFormSourceLang(dom.vocabularyLang.value);
     updateTeacherReadyCard();
     // The ready card already says the activity changed; the status line stays free.
     if (hasPendingChanges()) {
@@ -1444,6 +1563,7 @@
 
   function updateLanguage(lang, { persist = true } = {}) {
     state.lang = lang;
+    setFormSourceLang(state.formSourceLang);
     if (persist) saveLangToStorage(lang);
     document.documentElement.lang = lang;
     document.title = TRANSLATIONS[lang].page_title;
@@ -1499,7 +1619,6 @@
     });
     dom.statusMessage.textContent = statusKey ? TRANSLATIONS[lang][statusKey] : statusText;
     dom.titleInput.placeholder = TRANSLATIONS[lang].field_topic_placeholder;
-    dom.wordsInput.placeholder = TRANSLATIONS[lang].field_words_placeholder;
     dom.libSearch.placeholder = TRANSLATIONS[lang].lib_search_placeholder;
     dom.libSearch.setAttribute("aria-label", TRANSLATIONS[lang].lib_search_label);
     if (dom.pinInput) dom.pinInput.setAttribute("aria-label", TRANSLATIONS[lang].pin_input_label);
@@ -1573,15 +1692,29 @@
     allCategoryId: ALL_CATEGORY_ID,
     maxGridSize: CORE.MAX_GRID_SIZE,
     minSampleWords: CORE.MIN_SAMPLE_WORDS,
-    parseWords,
     serializeWords,
     splitWordEntries: CORE.splitWordEntries,
     getDefinitionOverflows: CORE.getDefinitionOverflows,
     readActivityVocabulary,
+    setFormSourceLang,
     generatePuzzle,
+    currentWorksheet() {
+      if (!requireCurrentActivity() || !checkWorkspace()) return null;
+      const printBatch = printController.currentBatch();
+      return {
+        id: APP_HELPERS.generateSampleId(),
+        title: state.puzzle.title,
+        sourceLang: getPuzzleSourceLang(),
+        snapshot: puzzleProgressKey(state.puzzle),
+        ...(printBatch && { printBatch }),
+        formTemplate: state.formTemplate,
+      };
+    },
+    openWorksheet,
     maxDefinitionLength: CORE.MAX_DEFINITION_LENGTH,
     normalizeWord: CORE.normalizeWord,
     normalizeSampleTitle: APP_HELPERS.normalizeSampleTitle,
+    libraryEntryKey: APP_HELPERS.libraryEntryKey,
     generateSampleId: APP_HELPERS.generateSampleId,
     mergeSamples: APP_HELPERS.mergeSamples,
     formatCount,
@@ -1610,6 +1743,7 @@
     getTranslations,
     sameCell,
     formatSecondsAsClock,
+    formatCount,
     playElapsedSeconds,
     parseResultForm,
     getDefinitionTextForWordId,
@@ -1647,7 +1781,10 @@
     const config = buildShareConfigFromPuzzle(state.puzzle);
     const encoded = encodePuzzleConfig(config);
     // A file: link would only open on this computer and would reveal its folders.
-    const shareUrl = new URL(window.location.protocol === "file:" ? dom.canonicalLink.href : window.location.href);
+    const base = window.location.protocol === "file:" ? dom.canonicalLink.href : window.location.href;
+    // Older offline releases strip accented vowels. Use a new entry page that
+    // those workers pass through to the network before opening a v4 board.
+    const shareUrl = state.puzzle.keepAccents ? new URL("accents.html", base) : new URL(base);
     shareUrl.search = "";
     // Fragments stay in the browser, so large activities never exceed the
     // hosting server's request-URL limit on a pupil's first visit.
@@ -1804,10 +1941,10 @@
     },
   });
 
-  async function generatePuzzle({ triggerButton = dom.generateButton, sampleLang } = {}) {
+  async function generatePuzzle({ triggerButton = dom.generateButton } = {}) {
     if (state.generating || !checkWorkspace()) return;
     const t = TRANSLATIONS[state.lang];
-    const { words, sourceLang } = readActivityVocabulary(sampleLang);
+    const { words, sourceLang } = readActivityVocabulary();
     const triggerLabel = triggerButton?.querySelector("[data-t]") || triggerButton;
     const originalTriggerText = triggerLabel?.textContent || "";
 
@@ -1858,6 +1995,7 @@
         timerDuration: Number(form.timer) || 0,
         hintsAllowed: Number(form.hints) || 0,
         definitionMode: form.definitionMode,
+        keepAccents: form.keepAccents,
         sourceLang,
       };
       // Validate before doing work, then validate the complete snapshot before
@@ -1869,6 +2007,7 @@
       encodePuzzleConfig(buildShareConfigFromPuzzle(puzzle, formTemplate));
       if (!checkWorkspace()) return;
       state.puzzle = puzzle;
+      setFormSourceLang(sourceLang);
       completed = true;
       state.studentName = { nom: "", cognoms: "" };
       state.formTemplate = formTemplate;
@@ -1923,6 +2062,7 @@
   });
   dom.form.addEventListener("input", onTeacherFormChange);
   dom.form.addEventListener("change", onTeacherFormChange);
+  dom.finishTodayButton.addEventListener("click", finishForToday);
   teacherController.bindEvents();
   sessionController.bindEvents();
 
@@ -2188,86 +2328,58 @@
     });
   }
 
-  function tryLoadPuzzle(param, localForm, interfaceLang) {
-    if (!param) return false;
+  function tryLoadPuzzle(param, { formTemplate, interfaceLang, tab = "student" } = {}) {
     const config = decodePuzzleConfig(param);
     if (!config) return false;
-    if (localForm) config.formTemplate = localForm.formTemplate.trim();
-
-    // Read any saved progress before resetPuzzleProgress() clears storage below.
-    const savedProgress = loadProgressFromStorage();
-
-    // Guardar estado previo para rollback
-    const prevLang = state.lang;
-    const prevTitle = dom.titleInput.value;
-    const prevWords = dom.wordsInput.value;
-    const prevDifficulty = dom.difficultyInput.value;
-    const prevSize = dom.sizeInput.value;
-    const prevTimer = dom.timerInput ? dom.timerInput.value : "0";
-    const prevHints = dom.hintsInput ? dom.hintsInput.value : "0";
-    const prevDefinitionMode = dom.definitionMode.checked;
-    const prevFormTemplate = state.formTemplate;
-    const prevPuzzle = state.puzzle;
-
+    let puzzle;
     try {
-      const parsed = parseWords(config.words, config.version);
-      if (parsed.words.length < 1) return false;
-      if (config.definitionMode && parsed.words.some(word => !word.definition)) return false;
-      updateLanguage(interfaceLang || config.lang, { persist: Boolean(localForm) });
-      dom.titleInput.value = config.title;
-      dom.wordsInput.value = config.words;
-      dom.difficultyInput.value = config.difficulty;
-      dom.sizeInput.value = SAMPLE_SIZES.has(config.requestedSize) ? config.requestedSize : "auto";
-      if (dom.timerInput) dom.timerInput.value = config.timer;
-      if (dom.hintsInput) dom.hintsInput.value = config.hints;
-      dom.definitionMode.checked = config.definitionMode;
-      syncDifficultyPresetState();
-      state.formTemplate = config.formTemplate || "";
-      state.studentName = { nom: "", cognoms: "" };
-      if (dom.formTemplateInput) dom.formTemplateInput.value = state.formTemplate;
-      syncFormTemplateFeedback();
-      teacherController.syncWordsUi();
-      const metadata = {
-        title: config.title,
-        // The previous release used v2 keys for progress, even for older links.
-        shareVersion: config.version < 3 ? 2 : SHARED_PUZZLE_VERSION,
-        requestedSize: config.requestedSize,
-        timerDuration: config.timer,
-        hintsAllowed: config.hints,
-        definitionMode: config.definitionMode,
-        sourceLang: config.lang,
-      };
-      // Every link carries its board, so pupils get exactly the grid the teacher reviewed.
-      state.puzzle = buildPuzzleFromSnapshot(parsed.words, config, metadata);
-      state.generatedForm = readTeacherForm();
-      resetPuzzleProgress();
-      if (savedProgress && matchesSavedPuzzle(savedProgress.key, state.puzzle)) {
-        applyResumeProgress(savedProgress);
-        const resumedMsg = TRANSLATIONS[state.lang].msg_progress_resumed;
-        if (dom.boardStatus) dom.boardStatus.textContent = resumedMsg;
-        announce(resumedMsg);
-      }
-      sessionController.setTab("student");
-      return true;
+      // Fully validate the letters and every path before changing the current workspace.
+      puzzle = restorePuzzleSnapshot(config);
     } catch {
-      // Rollback al estado previo
-      updateLanguage(prevLang || "ca", { persist: false });
-      dom.titleInput.value = prevTitle;
-      dom.wordsInput.value = prevWords;
-      dom.difficultyInput.value = prevDifficulty;
-      dom.sizeInput.value = prevSize;
-      if (dom.timerInput) dom.timerInput.value = prevTimer;
-      if (dom.hintsInput) dom.hintsInput.value = prevHints;
-      dom.definitionMode.checked = prevDefinitionMode;
-      syncDifficultyPresetState();
-      state.formTemplate = prevFormTemplate;
-      state.puzzle = prevPuzzle;
-      if (dom.formTemplateInput) dom.formTemplateInput.value = state.formTemplate;
-      syncFormTemplateFeedback();
-      teacherController.syncWordsUi();
-      console.warn("[word-search] Failed to load puzzle from shared URL.");
       return false;
     }
+    const savedProgress = loadProgressFromStorage();
+    updateLanguage(interfaceLang || config.lang, { persist: formTemplate !== undefined });
+    state.puzzle = composePuzzle(puzzle);
+    state.formTemplate = formTemplate?.trim() ?? config.formTemplate;
+    writeTeacherForm({
+      sourceLang: config.lang,
+      title: config.title,
+      words: config.words,
+      difficulty: config.difficulty,
+      size: SAMPLE_SIZES.has(config.requestedSize) ? config.requestedSize : "auto",
+      timer: config.timer,
+      hints: config.hints,
+      definitionMode: config.definitionMode,
+      keepAccents: puzzle.keepAccents,
+      formTemplate: state.formTemplate,
+    });
+    state.generatedForm = readTeacherForm();
+    resetPuzzleProgress();
+    if (savedProgress && matchesSavedPuzzle(savedProgress.key, state.puzzle)) {
+      applyResumeProgress(savedProgress);
+      announce(getTranslations().msg_progress_resumed);
+    }
+    sessionController.setTab(tab);
+    return true;
+  }
+
+  function openWorksheet(sheet) {
+    if (!checkWorkspace()) return false;
+    state.restoring = true;
+    try {
+      if (!tryLoadPuzzle(sheet.snapshot, { formTemplate: sheet.formTemplate, interfaceLang: state.lang, tab: "teacher" })) return false;
+    } finally {
+      state.restoring = false;
+    }
+    state.keepDraftFromLink = false;
+    state.draftNeedsSave = true;
+    clearSharedPuzzleUrl();
+    saveStudentProgress();
+    setStatus(null);
+    render();
+    dom.teacherReadyCard.focus();
+    return true;
   }
 
   const sharedParam = readSharedPuzzleParam(new URL(window.location.href));
@@ -2289,7 +2401,7 @@
     // A broken link also restores the local board and its last active tab.
     const draft = loadDraft();
     const interfaceLang = pageLang || loadLangFromStorage(undefined, draft?.lang || lastActivity?.form.lang);
-    const restoredPuzzle = tryLoadPuzzle(lastActivity?.key, lastActivity?.form, interfaceLang);
+    const restoredPuzzle = tryLoadPuzzle(lastActivity?.key, { formTemplate: lastActivity?.form.formTemplate, interfaceLang });
     if (restoredPuzzle) {
       state.generatedForm = lastActivity.form;
       writeTeacherForm(lastActivity.form);

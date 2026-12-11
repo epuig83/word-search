@@ -15,15 +15,18 @@
     allCategoryId,
     maxGridSize,
     minSampleWords,
-    parseWords,
     serializeWords,
     splitWordEntries,
     getDefinitionOverflows,
     readActivityVocabulary,
+    setFormSourceLang,
     generatePuzzle,
+    currentWorksheet,
+    openWorksheet,
     maxDefinitionLength,
     normalizeWord,
     normalizeSampleTitle,
+    libraryEntryKey,
     generateSampleId,
     mergeSamples,
     formatCount,
@@ -38,21 +41,44 @@
     syncFormTemplateFeedback,
     onFormChange,
   }) {
-    function resolveSelectedSample() {
-      const value = dom.sampleSelect.value;
-      if (!value) return null;
+    const sampleOptions = new Map();
 
-      if (value.startsWith("builtin:")) {
-        const index = Number(value.slice("builtin:".length));
-        return getBuiltInSamplePuzzles(state.lang)[index] || null;
+    function savedOptionValue(sample, lang) {
+      return sample.snapshot ? `sheet:${lang}:${sample.id}` : `custom:${sample.id}`;
+    }
+
+    function savedWorksheets() {
+      return sampleLangs.flatMap(lang => getCustomSamplePuzzles(lang)
+        .filter(sample => sample.snapshot)
+        .map(sample => ({ sample, lang })));
+    }
+
+    function savedWorksheet(snapshot) {
+      const selected = sampleOptions.get(dom.sampleSelect.value)?.sample;
+      if (selected?.snapshot === snapshot) return selected;
+      const matches = savedWorksheets().filter(entry => entry.sample.snapshot === snapshot);
+      return matches.length === 1 ? matches[0].sample : null;
+    }
+
+    function saveBatch(snapshot, batch) {
+      const sheet = savedWorksheet(snapshot);
+      if (!sheet) return "variants_save_hint";
+      const previous = sheet.printBatch;
+      if (previous) {
+        // An import may have replaced this sheet since its preview was opened.
+        // Only an explicit replacement may discard or change existing models.
+        if (previous.variants.some((model, index) =>
+          JSON.stringify(model) !== JSON.stringify(batch.variants[index]))) return "variants_save_hint";
+        if (JSON.stringify(previous) === JSON.stringify(batch)) return "variants_saved";
       }
-
-      if (value.startsWith("custom:")) {
-        const sampleId = value.slice("custom:".length);
-        return getCustomSamplePuzzles(state.lang).find(sample => sample.id === sampleId) || null;
+      sheet.printBatch = batch;
+      if (persistCustomSamples()) {
+        setStatus(null);
+        return "variants_saved";
       }
-
-      return null;
+      if (previous) sheet.printBatch = previous;
+      else delete sheet.printBatch;
+      return "variants_save_error";
     }
 
     function buildCurrentSampleFromForm() {
@@ -79,6 +105,7 @@
         timerDuration: Number(dom.timerInput?.value) || 0,
         hintsAllowed: Number(dom.hintsInput?.value) || 0,
         definitionMode: dom.definitionMode.checked,
+        ...(dom.keepAccents.checked && { keepAccents: true }),
         formTemplate: dom.formTemplateInput?.value.trim() || "",
       };
     }
@@ -105,7 +132,7 @@
           setSampleStatus(definitionWarning(oversized), "error");
           return;
         }
-        const importedSamples = sanitizeCustomSampleCollection(rawSamples);
+        const importedSamples = sanitizeCustomSampleCollection(rawSamples, { importing: true });
         const totalImported = sampleLangs.reduce((sum, lang) => sum + importedSamples[lang].length, 0);
 
         if (!totalImported) {
@@ -115,25 +142,26 @@
 
         // Saving asks before replacing an example with the same title; importing must too.
         const replaced = sampleLangs.reduce((sum, lang) => {
-          const saved = new Set((state.customSamples[lang] || []).map(sample => normalizeSampleTitle(sample.title)));
-          return sum + importedSamples[lang].filter(sample => saved.has(normalizeSampleTitle(sample.title))).length;
+          const saved = new Set((state.customSamples[lang] || []).map(libraryEntryKey));
+          return sum + importedSamples[lang].filter(sample => saved.has(libraryEntryKey(sample))).length;
         }, 0);
         if (replaced && !(await confirmDialog({ message: getTranslations().msg_confirm_import_replace.replace("{count}", replaced) }))) {
           return;
         }
 
-        sampleLangs.forEach(lang => {
-          state.customSamples[lang] = mergeSamples(state.customSamples[lang], importedSamples[lang], lang);
-        });
+        const previous = state.customSamples;
+        state.customSamples = Object.fromEntries(sampleLangs.map(lang =>
+          [lang, mergeSamples(previous[lang], importedSamples[lang], lang)]));
 
         if (!persistCustomSamples()) {
+          state.customSamples = previous;
           return;
         }
 
         renderSampleOptions();
         setSampleStatus(formatCount(getTranslations(), "msg_import_success", totalImported), "success");
-      } catch {
-        setSampleStatus(getTranslations().msg_import_read_error, "error");
+      } catch (error) {
+        setSampleStatus(error.message === "invalid_snapshot" ? getTranslations().sheet_invalid : getTranslations().msg_import_read_error, "error");
       } finally {
         dom.importSamplesInput.value = "";
       }
@@ -155,7 +183,7 @@
       const seen = new Set();
       let distinctValid = 0;
       splitWordEntries(dom.wordsInput.value).forEach(({ token, word }) => {
-        const cleaned = normalizeWord(word);
+        const cleaned = normalizeWord(word, dom.keepAccents.checked);
         if (cleaned.length === 1) shortWords.push(token);
         else if (cleaned.length === 0 || seen.has(cleaned)) skippedWords.push(token);
         else {
@@ -230,7 +258,8 @@
     }
 
     function isFormDirty() {
-      if (dom.titleInput.value.trim() || dom.wordsInput.value.trim() || dom.formTemplateInput.value.trim() || dom.definitionMode.checked) return true;
+      if (dom.titleInput.value.trim() || dom.wordsInput.value.trim() || dom.formTemplateInput.value.trim() ||
+          dom.definitionMode.checked || dom.keepAccents.checked || dom.vocabularyLang.value !== state.lang) return true;
       return [dom.difficultyInput, dom.sizeInput, dom.timerInput, dom.hintsInput].some(select => {
         const initial = select.querySelector("option[selected]") || select.options[0];
         return select.value !== initial.value;
@@ -249,45 +278,66 @@
       if (container) container.open = true;
     }
 
-    function renderSampleOptions(selectedValue = "") {
+    function renderSampleOptions(selectedValue = dom.sampleSelect.value.startsWith("sheet:") ? dom.sampleSelect.value : "") {
       if (dom.sampleStatus) dom.sampleStatus.hidden = true;
       const builtInSamples = getBuiltInSamplePuzzles(state.lang);
-      const customSamples = getCustomSamplePuzzles(state.lang);
+      const templates = getCustomSamplePuzzles(state.lang).filter(sample => !sample.snapshot);
+      const sheets = savedWorksheets().sort((a, b) => a.sample.title.localeCompare(b.sample.title, state.lang));
+      const languages = new Intl.DisplayNames([state.lang], { type: "language" });
       const t = getTranslations();
+      if (dom.teacherReadyNote.dataset.t === "sheet_saved") {
+        dom.teacherReadyNote.dataset.t = "teacher_ready_note";
+        dom.teacherReadyNote.textContent = t.teacher_ready_note;
+      }
       dom.sampleSelect.innerHTML = "";
+      sampleOptions.clear();
 
       const placeholderOption = document.createElement("option");
       placeholderOption.value = "";
       placeholderOption.textContent = t.sample_placeholder;
       dom.sampleSelect.appendChild(placeholderOption);
 
-      if (builtInSamples.length) {
-        const builtInGroup = document.createElement("optgroup");
-        builtInGroup.label = t.sample_group_builtin;
-        builtInSamples.forEach((sample, index) => {
-          const option = document.createElement("option");
-          option.value = `builtin:${index}`;
-          option.textContent = sample.title;
-          builtInGroup.appendChild(option);
-        });
-        dom.sampleSelect.appendChild(builtInGroup);
+      const titleCounts = new Map();
+      for (const sample of [...builtInSamples, ...templates]) {
+        const title = normalizeSampleTitle(sample.title);
+        titleCounts.set(title, (titleCounts.get(title) || 0) + 1);
       }
-
-      if (customSamples.length) {
-        const customGroup = document.createElement("optgroup");
-        customGroup.label = t.sample_group_custom;
-        // The closed select hides optgroup labels, so name the group when a saved
-        // example shares its title with a built-in one.
-        const builtInTitles = new Set(builtInSamples.map(sample => normalizeSampleTitle(sample.title)));
-        customSamples.forEach(sample => {
+      const groups = [
+        [t.sheet_group, sheets],
+        [t.sample_group_builtin, builtInSamples.map(sample => ({ sample }))],
+        [t.sample_group_custom, templates.map(sample => ({ sample, lang: state.lang }))],
+      ];
+      // Older libraries can hold two sheets with the same title and content
+      // language under different menu languages. Keep both selectable.
+      const sheetCounts = new Map();
+      const sheetNumbers = new Map();
+      for (const { sample } of sheets) {
+        const key = libraryEntryKey(sample);
+        sheetCounts.set(key, (sheetCounts.get(key) || 0) + 1);
+      }
+      for (const [label, entries] of groups) {
+        if (!entries.length) continue;
+        const group = document.createElement("optgroup");
+        group.label = label;
+        entries.forEach(({ sample, lang }, index) => {
           const option = document.createElement("option");
-          option.value = `custom:${sample.id}`;
-          option.textContent = builtInTitles.has(normalizeSampleTitle(sample.title))
-            ? `${sample.title} · ${t.sample_group_custom}`
-            : sample.title;
-          customGroup.appendChild(option);
+          option.value = lang ? savedOptionValue(sample, lang) : `builtin:${index}`;
+          option.textContent = sample.title;
+          if (sample.snapshot) {
+            option.textContent += ` · ${languages.of(sample.sourceLang)}`;
+            const key = libraryEntryKey(sample);
+            if (sheetCounts.get(key) > 1) {
+              const number = (sheetNumbers.get(key) || 0) + 1;
+              sheetNumbers.set(key, number);
+              option.textContent += ` (${number})`;
+            }
+          } else if (lang && titleCounts.get(normalizeSampleTitle(sample.title)) > 1) {
+            option.textContent += ` · ${label}`;
+          }
+          sampleOptions.set(option.value, { sample, lang, label: option.textContent });
+          group.appendChild(option);
         });
-        dom.sampleSelect.appendChild(customGroup);
+        dom.sampleSelect.appendChild(group);
       }
 
       dom.sampleSelect.value = selectedValue;
@@ -298,8 +348,9 @@
     }
 
     function updateDeleteSampleButton() {
-      if (!dom.deleteSampleButton) return;
-      dom.deleteSampleButton.disabled = !dom.sampleSelect.value.startsWith("custom:");
+      const selected = sampleOptions.get(dom.sampleSelect.value);
+      dom.deleteSampleButton.disabled = !selected?.lang;
+      dom.loadSampleButton.textContent = selected?.sample.snapshot ? getTranslations().sheet_open : getTranslations().btn_example;
     }
 
     let undoTimeoutId = null;
@@ -319,20 +370,15 @@
     }
 
     function deleteCurrentSample() {
-      const value = dom.sampleSelect.value;
-      if (!value.startsWith("custom:")) return;
-      const sampleId = value.slice("custom:".length);
-      const lang = state.lang;
-      const current = state.customSamples[lang] || [];
-      const index = current.findIndex(sample => sample.id === sampleId);
-      if (index < 0) return;
+      const selected = sampleOptions.get(dom.sampleSelect.value);
+      if (!selected?.lang) return;
+      const { sample, lang } = selected;
 
       commitPendingUndo();
-      const removed = current[index];
-      state.customSamples[lang] = current.filter((_, i) => i !== index);
+      state.customSamples[lang] = getCustomSamplePuzzles(lang).filter(item => item.id !== sample.id);
       renderSampleOptions();
 
-      undoSnapshot = { lang, sample: removed };
+      undoSnapshot = { lang, sample };
       if (dom.sampleUndoToast) {
         dom.sampleUndoToast.hidden = false;
         const container = dom.sampleUndoToast.closest("details");
@@ -345,8 +391,8 @@
       if (!undoSnapshot) return;
       const { lang, sample } = undoSnapshot;
       clearPendingUndo();
-      const titleKey = normalizeSampleTitle(sample.title);
-      const sameTitle = item => normalizeSampleTitle(item.title) === titleKey;
+      const titleKey = libraryEntryKey(sample);
+      const sameTitle = item => libraryEntryKey(item) === titleKey;
       if (state.customSamples[lang].some(sameTitle)) {
         dom.sampleSelect.focus();
         const replace = await confirmDialog({ message: getTranslations().msg_confirm_undo_replace });
@@ -359,21 +405,30 @@
         state.customSamples[lang] = current;
         return;
       }
-      renderSampleOptions(lang === state.lang ? `custom:${restored.find(sameTitle).id}` : "");
-      setSampleStatus(getTranslations().msg_sample_restored, "success");
+      renderSampleOptions(sample.snapshot || lang === state.lang ? savedOptionValue(restored.find(sameTitle), lang) : "");
+      setSampleStatus(sample.snapshot ? getTranslations().sheet_restored : getTranslations().msg_sample_restored, "success");
     }
 
     async function loadSelectedSample() {
-      const sample = resolveSelectedSample();
+      const value = dom.sampleSelect.value;
+      const sample = sampleOptions.get(value)?.sample;
       if (!sample) {
         setSampleStatus(getTranslations().msg_choose_sample, "error");
         return;
       }
 
-      if (isFormDirty() && !(await confirmDialog({ message: getTranslations().msg_confirm_replace }))) {
+      const message = sample.snapshot ? getTranslations().sheet_confirm_open : getTranslations().msg_confirm_replace;
+      if (isFormDirty() && !(await confirmDialog({ message }))) {
         return;
       }
 
+      if (sample.snapshot) {
+        if (openWorksheet(sample)) renderSampleOptions(value);
+        else setSampleStatus(getTranslations().sheet_invalid, "error");
+        return;
+      }
+
+      setFormSourceLang(sample.sourceLang || state.lang);
       dom.titleInput.value = sample.title;
       dom.wordsInput.value = sample.words;
       dom.difficultyInput.value = sample.difficulty;
@@ -381,22 +436,24 @@
       if (dom.timerInput && sample.timerDuration !== undefined) dom.timerInput.value = String(sample.timerDuration);
       if (dom.hintsInput && sample.hintsAllowed !== undefined) dom.hintsInput.value = String(sample.hintsAllowed);
       dom.definitionMode.checked = sample.definitionMode === true;
+      dom.keepAccents.checked = sample.keepAccents === true;
       if (dom.formTemplateInput) {
         dom.formTemplateInput.value = sample.formTemplate || "";
         syncFormTemplateFeedback();
       }
       syncWordsUi();
-      await generatePuzzle({ sampleLang: sample.sourceLang || state.lang });
+      await generatePuzzle();
     }
 
-    function appendLibraryWord(word) {
+    function appendLibraryWord(word, definition) {
       const currentWords = dom.wordsInput.value
         .split("\n")
         .map(entry => entry.trim())
         .filter(Boolean);
-      if (parseWords(dom.wordsInput.value).words.some(entry => entry.id === normalizeWord(word))) return;
+      if (readActivityVocabulary().words.some(entry => entry.id === normalizeWord(word, dom.keepAccents.checked))) return;
 
-      dom.wordsInput.value = [...currentWords, word].join("\n");
+      const entry = definition ? `${word}: ${definition}` : word;
+      dom.wordsInput.value = [...currentWords, entry].join("\n");
       setStatus(null);
       syncWordsUi();
     }
@@ -407,7 +464,7 @@
     }
 
     function renderLibrary() {
-      const lang = state.lang;
+      const lang = dom.vocabularyLang.value;
       const search = librarySearchKey(dom.libSearch.value);
       const categories = getVocabularyCategories(lang);
       const categoryEntries = Object.entries(categories);
@@ -433,6 +490,7 @@
         button.className = "category-chip" + (state.activeCategory === categoryId ? " is-active" : "");
         button.setAttribute("aria-pressed", String(state.activeCategory === categoryId));
         button.textContent = category.label;
+        button.lang = lang;
         button.addEventListener("click", () => selectCategory(categoryId));
         dom.libCategories.appendChild(button);
       });
@@ -455,7 +513,7 @@
         .filter(word => librarySearchKey(word).includes(search))
         .sort((left, right) => left.localeCompare(right, lang));
 
-      const addedWords = new Set(parseWords(dom.wordsInput.value).words.map(word => word.id));
+      const addedWords = new Set(readActivityVocabulary().words.map(word => word.id));
       const chipColors = ["chip-green", "chip-blue", "chip-orange", "chip-purple", "chip-teal"];
       const wordCategoryIndex = new Map();
       categoryEntries.forEach(([, category], index) => {
@@ -483,12 +541,13 @@
         button.type = "button";
         const categoryIndex = wordCategoryIndex.get(normalizeWord(word)) ?? 0;
         const colorClass = activeCatColorClass ?? chipColors[categoryIndex % chipColors.length];
-        const isAdded = addedWords.has(normalizeWord(word));
+        const isAdded = addedWords.has(normalizeWord(word, dom.keepAccents.checked));
         button.className = `lib-word-chip ${colorClass}${isAdded ? " is-added" : ""}`;
         button.textContent = word;
+        button.lang = lang;
         button.disabled = isAdded;
         button.addEventListener("click", () => {
-          appendLibraryWord(word);
+          appendLibraryWord(word, categories[state.activeCategory]?.definitions?.[word]);
           focusLibraryChipAfter(word);
         });
         dom.libResults.appendChild(button);
@@ -543,13 +602,54 @@
       moveRovingFocus(event.currentTarget, target);
     }
 
+    async function saveLibraryEntry(sample) {
+      if (!sample) return;
+      const t = getTranslations();
+      const key = libraryEntryKey(sample);
+      const sameEntry = item => libraryEntryKey(item) === key;
+      let lang = state.lang;
+      if (sample.snapshot) {
+        const matches = savedWorksheets().filter(entry => sameEntry(entry.sample));
+        const selected = sampleOptions.get(dom.sampleSelect.value);
+        const existing = matches.find(entry => entry.sample === selected?.sample)
+          || matches.find(entry => entry.sample.snapshot === sample.snapshot)
+          || matches.find(entry => entry.lang === sample.sourceLang) || matches[0];
+        lang = existing?.lang || sample.sourceLang;
+      }
+      const previous = getCustomSamplePuzzles(lang).find(sameEntry);
+      if (previous) {
+        if (previous.printBatch && previous.snapshot === sample.snapshot && !sample.printBatch) {
+          sample.printBatch = previous.printBatch;
+        }
+        const message = sample.snapshot
+          ? t.sheet_confirm_replace.replace("{sheet}", () => sampleOptions.get(savedOptionValue(previous, lang)).label)
+          : t.msg_confirm_replace_custom_sample;
+        if (!(await confirmDialog({ message }))) return;
+      }
+      const current = getCustomSamplePuzzles(lang);
+      const saved = mergeSamples(current, [sample], lang);
+      state.customSamples[lang] = saved;
+      if (!persistCustomSamples()) {
+        state.customSamples[lang] = current;
+        return;
+      }
+      renderSampleOptions(savedOptionValue(saved.find(sameEntry), lang));
+      if (sample.snapshot) {
+        setStatus(null);
+        dom.teacherReadyNote.dataset.t = "sheet_saved";
+        dom.teacherReadyNote.textContent = t.sheet_saved;
+      } else {
+        setSampleStatus(t.msg_sample_saved, "success");
+      }
+    }
+
     function bindEvents() {
       // Set the initial layout once. Rotating a device keeps the teacher's choice.
       dom.libSearch.closest("details").open = !globalThis.matchMedia?.("(max-width: 640px)")?.matches;
       dom.sampleSelect.addEventListener("change", () => updateDeleteSampleButton());
 
       dom.loadSampleButton.addEventListener("click", () => {
-        if (!getBuiltInSamplePuzzles(state.lang).length && !getCustomSamplePuzzles(state.lang).length) {
+        if (!sampleOptions.size) {
           setSampleStatus(getTranslations().msg_no_examples, "error");
           return;
         }
@@ -567,33 +667,8 @@
         globalThis.addEventListener?.("pagehide", () => commitPendingUndo());
       }
 
-      dom.saveSampleButton.addEventListener("click", async () => {
-        const sample = buildCurrentSampleFromForm();
-        if (!sample) {
-          return;
-        }
-
-        const titleKey = normalizeSampleTitle(sample.title);
-        const currentSamples = getCustomSamplePuzzles(state.lang);
-        const existingSample = currentSamples.find(item => normalizeSampleTitle(item.title) === titleKey);
-
-        if (existingSample && !(await confirmDialog({ message: getTranslations().msg_confirm_replace_custom_sample }))) {
-          return;
-        }
-
-        state.customSamples[state.lang] = mergeSamples(
-          currentSamples,
-          [{ ...sample, id: existingSample?.id || sample.id }],
-          state.lang
-        );
-        if (!persistCustomSamples()) {
-          return;
-        }
-
-        const savedSample = state.customSamples[state.lang].find(item => normalizeSampleTitle(item.title) === titleKey);
-        renderSampleOptions(savedSample ? `custom:${savedSample.id}` : "");
-        setSampleStatus(getTranslations().msg_sample_saved, "success");
-      });
+      dom.saveSampleButton.addEventListener("click", () => saveLibraryEntry(buildCurrentSampleFromForm()));
+      dom.saveWorksheetButton.addEventListener("click", () => saveLibraryEntry(currentWorksheet()));
 
       dom.exportSamplesButton.addEventListener("click", () => {
         const totalSamples = sampleLangs.reduce((sum, lang) => sum + getCustomSamplePuzzles(lang).length, 0);
@@ -647,9 +722,17 @@
       // delayed refresh must not overwrite a more recent submission error.
       dom.wordsInput.addEventListener("input", debounce(() => syncWordsUi({ notifyChange: false }), 200));
       dom.definitionMode.addEventListener("change", updateWordsHelper);
+      dom.vocabularyLang.addEventListener("change", () => {
+        setFormSourceLang(dom.vocabularyLang.value);
+        state.activeCategory = null;
+        syncWordsUi({ notifyChange: false });
+      });
+      dom.keepAccents.addEventListener("change", () => syncWordsUi({ notifyChange: false }));
     }
 
     return Object.freeze({
+      savedWorksheet,
+      saveBatch,
       validateDefinitions,
       bindEvents,
       renderLibrary,

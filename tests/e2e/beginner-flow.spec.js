@@ -1,7 +1,7 @@
 const { test, expect } = require("@playwright/test");
 const AxeBuilder = require("@axe-core/playwright").default;
 const core = require("../../core");
-const { generatePuzzle, solvePlacement, measureGridVisibility } = require("./helpers");
+const { generatePuzzle, startStudentSession, solvePlacement, measureGridVisibility } = require("./helpers");
 
 const examples = [
   { lang: "ca", path: "/index.html", title: "Primers passos: animals", words: "gos\ngat\nconill\nvaca\nllop\nlleó", start: "Començar", hints: "Pistes" },
@@ -114,7 +114,7 @@ test("a two-letter word can be selected with touch and keyboard", async ({ brows
   const page = await context.newPage();
   await page.addInitScript(() => { Math.random = () => 0; });
   await generatePuzzle(page, { size: "8", words: "os\ngat\ngos", timer: "0" });
-  await page.locator("#student-start-button").click();
+  await startStudentSession(page);
   const puzzle = core.buildPuzzleData(core.parseWords("os\ngat\ngos").words, "8", "easy", {}, { random: () => 0 });
   for (const cell of puzzle.placements[0].cells) {
     await page.locator(`[data-row="${cell.row}"][data-col="${cell.col}"]`).tap();

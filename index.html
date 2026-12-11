@@ -145,21 +145,21 @@
           <form id="library-search-form" hidden></form>
           <form id="generator-form" class="generator-form" novalidate>
             <div class="field sample-field">
-              <label for="sample-select" data-t="field_sample">Exemple guiat</label>
+              <label for="sample-select" data-t="field_sample">Fitxes i exemples</label>
               <div class="sample-picker">
                 <select id="sample-select" name="sample">
-                  <option value="">Selecciona un exemple</option>
+                  <option value="">Selecciona una fitxa o un exemple</option>
                 </select>
                 <button type="button" id="load-sample-button" class="ghost-button" data-t="btn_example">
                   Carregar exemple
                 </button>
               </div>
               <details class="sample-management">
-                <summary class="teacher-tools-summary" data-t="sample_management_summary">Gestionar exemples propis</summary>
+                <summary class="teacher-tools-summary" data-t="sample_management_summary">Gestionar les meves fitxes i exemples</summary>
                 <div class="sample-actions">
                   <button type="button" id="save-sample-button" class="sample-action-btn">
                     <svg class="ui-icon" aria-hidden="true"><use href="#icon-save"></use></svg>
-                    <span data-t="btn_save_sample">Desar</span>
+                    <span data-t="btn_save_sample">Desar exemple</span>
                   </button>
                   <button type="button" id="delete-sample-button" class="sample-action-btn" disabled>
                     <svg class="ui-icon" aria-hidden="true"><use href="#icon-trash"></use></svg>
@@ -175,29 +175,39 @@
                   </button>
                 </div>
                 <p class="sample-note" data-t="sample_note">
-                  Els exemples desats es queden en aquest navegador.
+                  Les fitxes conserven el tauler i el solucionari. Els exemples generen un tauler quan els carregues. Tots es desen en aquest navegador.
                 </p>
                 <p id="sample-status" class="status-message" role="status" aria-live="polite" hidden></p>
                 <div id="sample-undo-toast" class="sample-undo-toast" role="status" aria-live="polite" hidden>
-                  <span id="sample-undo-text" data-t="msg_sample_deleted_undo">Exemple eliminat. Prem Desfer per recuperar-lo.</span>
+                  <span id="sample-undo-text" data-t="msg_sample_deleted_undo">S’ha eliminat l’activitat. Prem Desfer per recuperar-la.</span>
                   <button type="button" id="sample-undo-button" class="ghost-button" data-t="btn_undo">Desfer</button>
                 </div>
                 <input id="import-samples-input" type="file" accept="application/json,.json" hidden />
               </details>
             </div>
 
-            <div class="field">
-              <label for="title-input" data-t="field_topic">Tema de l'exercici</label>
-              <input
-                id="title-input"
-                name="title"
-                type="text"
-                maxlength="60"
-                placeholder="Ex: Animals de la selva"
-                required
-                aria-describedby="title-error"
-              />
-              <p id="title-error" class="status-message is-error field-error" data-t="msg_requires_title" hidden>Escriu un tema per a la sopa de lletres.</p>
+            <div class="field-grid">
+              <div class="field">
+                <label for="title-input" data-t="field_topic">Tema de l'exercici</label>
+                <input
+                  id="title-input"
+                  name="title"
+                  type="text"
+                  maxlength="60"
+                  placeholder="Ex: Animals de la selva"
+                  required
+                  aria-describedby="title-error"
+                />
+                <p id="title-error" class="status-message is-error field-error" data-t="msg_requires_title" hidden>Escriu un tema per a la sopa de lletres.</p>
+              </div>
+              <div class="field">
+                <label for="vocabulary-lang" data-t="vocabulary_lang">Idioma del vocabulari</label>
+                <select id="vocabulary-lang" name="sourceLang">
+                  <option value="ca" lang="ca">Català</option>
+                  <option value="es" lang="es">Español</option>
+                  <option value="en" lang="en">English</option>
+                </select>
+              </div>
             </div>
 
             <!-- Llista de paraules + Biblioteca costat a costat -->
@@ -219,6 +229,11 @@
                   <span data-t="definition_mode">Jugar amb definicions</span>
                 </label>
                 <p id="definition-mode-help" class="sample-note" data-t="definition_mode_help" hidden>L’alumnat veurà la definició de cada paraula. Si en deixes una en blanc, es farà servir la de la biblioteca.</p>
+                <label class="checkbox-label" for="keep-accents">
+                  <input id="keep-accents" name="keepAccents" type="checkbox" aria-describedby="keep-accents-help" />
+                  <span data-t="keep_accents">Conservar els accents</span>
+                </label>
+                <p id="keep-accents-help" class="sample-note" data-t="keep_accents_help">Al tauler, «mes» i «més» seran dues paraules diferents.</p>
                 <div class="words-tools">
                   <div class="words-tools-meta">
                     <span id="words-count" class="words-count-pill">0 paraules vàlides</span>
@@ -315,8 +330,9 @@
             <p id="teacher-ready-title" class="section-kicker" data-t="teacher_ready_title">Activitat preparada</p>
             <h3 id="teacher-ready-topic">Sopa de lletres</h3>
             <p id="teacher-ready-meta" class="teacher-ready-meta"></p>
+            <p id="accent-setup" class="sample-note" data-t="accent_setup" hidden>Abans de la classe, obre l’enllaç amb internet a cada dispositiu per comprovar que admet els accents.</p>
             <p id="teacher-pending-changes" class="pending-changes" role="status" data-t="activity_pending" hidden>Has modificat l'activitat. Torna-la a crear abans d'obrir-la, compartir-la o imprimir-la.</p>
-            <p id="teacher-ready-note" class="teacher-ready-note" data-t="teacher_ready_note">
+            <p id="teacher-ready-note" class="teacher-ready-note" role="status" data-t="teacher_ready_note">
               Ja la pots obrir per a l'alumnat, compartir-la o imprimir-la.
             </p>
             <div class="teacher-ready-actions">
@@ -326,6 +342,7 @@
               <button type="button" id="teacher-share-button" class="ghost-button" data-t="btn_share">
                 Compartir
               </button>
+              <button type="button" id="save-worksheet-button" class="ghost-button" data-t="sheet_save">Desar aquesta fitxa</button>
               <button type="button" id="teacher-print-button" class="ghost-button" data-t="btn_print">
                 Imprimir / PDF
               </button>
@@ -508,22 +525,26 @@
                     <div id="puzzle-grid" class="puzzle-grid" role="grid" aria-describedby="board-instructions grid-definition"></div>
 
                     <canvas id="celebration-canvas" class="celebration-canvas" aria-hidden="true"></canvas>
-
-                    <div id="completion-message" class="completion-message" role="region" hidden tabindex="-1" aria-labelledby="completion-message-title" aria-live="polite">
-                      <div class="completion-card">
-                        <p id="completion-message-title" class="completion-message-title" data-t="completion_msg">🎉 Excel·lent treball! Has completat l'exercici.</p>
-                        <p id="completion-note" class="completion-note" data-t="completion_note">Pots mirar la sopa una altra vegada o tornar a jugar.</p>
-                        <p id="completion-review-note" class="completion-note" data-t="review_invitation" hidden>Pots repassar què volen dir les paraules.</p>
-                        <p id="completion-time" class="completion-note" hidden></p>
-                        <button type="button" id="send-results-button" class="primary-button completion-message-button" data-t="btn_send_results" hidden>
-                          Enviar resultats
-                        </button>
-                        <button type="button" id="play-again-button" class="ghost-button completion-message-button" data-t="btn_play_again" hidden>
-                          Repetir aquesta sopa
-                        </button>
-                        <button type="button" id="review-words-button" class="ghost-button completion-message-button" data-t="review_words" hidden>Repassar paraules</button>
-                        <button type="button" id="view-board-button" class="ghost-button completion-message-button" data-t="btn_view_board" hidden>Veure la sopa</button>
-                      </div>
+                  </div>
+                  <div id="completion-message" class="completion-message" role="region" hidden tabindex="-1" aria-labelledby="completion-message-title" aria-live="polite">
+                    <div class="completion-card">
+                      <p id="completion-message-title" class="completion-message-title" data-t="completion_msg">🎉 Excel·lent treball! Has completat l'exercici.</p>
+                      <p id="completion-note" class="completion-note" data-t="completion_note">Pots mirar la sopa una altra vegada o tornar a jugar.</p>
+                      <p id="completion-review-note" class="completion-note" data-t="review_invitation" hidden>Pots repassar què volen dir les paraules.</p>
+                      <p id="completion-time" class="completion-note" hidden></p>
+                      <details id="completion-missing" class="completion-note" hidden>
+                        <summary data-t="finish_missing">Paraules pendents</summary>
+                        <ul id="completion-missing-words"></ul>
+                      </details>
+                      <button type="button" id="send-results-button" class="primary-button completion-message-button" data-t="btn_send_results" aria-describedby="result-feedback" hidden>
+                        Enviar resultats
+                      </button>
+                      <p id="result-feedback" class="completion-note" role="status" hidden></p>
+                      <button type="button" id="play-again-button" class="ghost-button completion-message-button" data-t="btn_play_again" hidden>
+                        Repetir aquesta sopa
+                      </button>
+                      <button type="button" id="review-words-button" class="ghost-button completion-message-button" data-t="review_words" hidden>Repassar paraules</button>
+                      <button type="button" id="view-board-button" class="ghost-button completion-message-button" data-t="btn_view_board" hidden>Veure la sopa</button>
                     </div>
                   </div>
                 </div>
@@ -538,6 +559,7 @@
                 </div>
 
                 <div class="student-actions" id="student-actions" hidden>
+                  <button type="button" id="finish-today-button" class="ghost-button student-action-button" data-t="finish_today" hidden>Acabar per avui</button>
                   <button type="button" id="view-result-button" class="ghost-button student-action-button" data-t="btn_view_result" hidden>Veure el resultat</button>
                   <button type="button" id="reset-progress-button" class="ghost-button student-action-button" data-t="btn_reset">
                     Reiniciar joc
@@ -617,11 +639,15 @@
       aria-describedby="word-definition-text"
     >
       <div class="modal-content word-definition-modal-content" tabindex="-1">
-        <p class="section-kicker" data-t="word_definition_kicker">Definició</p>
-        <h3 id="word-definition-title" data-t="word_definition_placeholder_title">Paraula</h3>
+        <p id="word-definition-kicker" class="section-kicker" data-t="word_definition_kicker">Definició</p>
+        <h3 id="word-definition-title" data-t="word_definition_placeholder_title" tabindex="-1">Paraula</h3>
         <p id="word-review-progress" class="sample-note" hidden></p>
         <p id="learning-dialog-note" class="sample-note" data-t="learning_time_paused" hidden>El temps està aturat mentre consultes l'ajuda.</p>
         <p id="word-definition-text" data-t="word_definition_placeholder_text">Definició</p>
+        <figure id="word-review-location" hidden>
+          <div id="word-review-grid" class="teacher-preview-grid" aria-hidden="true"></div>
+          <figcaption id="word-review-path" class="sample-note"></figcaption>
+        </figure>
         <p
           id="word-definition-found"
           class="word-definition-found"
@@ -679,6 +705,7 @@
           </div>
         </form>
         <p id="variants-status" role="status" aria-live="polite" aria-atomic="true"></p>
+        <p id="variants-save-status" class="sample-note" role="status" hidden></p>
         <div id="variants-preview" class="variant-previews"></div>
         <div class="variants-actions">
           <button type="button" id="variants-close" class="ghost-button" data-t="word_definition_close">Tancar</button>

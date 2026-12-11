@@ -17,6 +17,49 @@ test("normalizeWord removes vowel accents and keeps Ñ and Ç", () => {
   assert.equal(core.normalizeWord("brac\u0327"), "BRAÇ");
 });
 
+test("accent practice distinguishes word pairs and keeps one cell per composed vowel", () => {
+  const text = "mes\nmés\nme\u0301s\nte\nté\nraïm\npingüino\nplaça\naño";
+  assert.deepEqual(core.parseWords(text).words.map(word => word.id),
+    ["MES", "TE", "RAIM", "PINGUINO", "PLAÇA", "AÑO"]);
+  const strict = core.spellingVersion(true);
+  const words = core.parseWords(text, strict).words;
+  assert.deepEqual(words.map(word => word.id), ["MES", "MÉS", "TE", "TÉ", "RAÏM", "PINGÜINO", "PLAÇA", "AÑO"]);
+  const board = core.buildPuzzleData(words, "10", "medium", { sourceLang: "ca" });
+  const config = core.decodePuzzleConfig(core.encodePuzzleConfig({
+    version: strict, words: core.serializeWords(words), difficulty: board.difficulty, size: "10", lang: "ca",
+    gridRows: core.serializeGridRows(board.grid), placementPaths: board.placements.map(p => core.serializePlacementCells(p.cells)),
+  }));
+  const restored = core.restorePuzzleSnapshot(config);
+  assert.equal(restored.keepAccents, true);
+  assert.equal(restored.shareVersion, strict);
+  assert.deepEqual(restored.grid, board.grid);
+  assert.deepEqual(restored.words, words);
+  assert.throws(() => core.restorePuzzleSnapshot({ ...config, gridRows: config.gridRows.map(row => row.replaceAll("É", "E")) }), /invalid_snapshot/);
+});
+
+test("search directions cover the paths in an older sheet even when its difficulty is mislabeled", () => {
+  const config = { version: 3, difficulty: "easy", words: "sol", gridRows: ["SXX", "XOX", "XXL"], placementPaths: ["0.0,1.1,2.2"] };
+  assert.equal(core.restorePuzzleSnapshot(config).directionLevel, "medium");
+  assert.equal(core.restorePuzzleSnapshot({ ...config, words: "los", placementPaths: ["2.2,1.1,0.0"] }).directionLevel, "hard");
+});
+
+test("medium and hard accent practice use spare cells for the vowels in the answers", () => {
+  const words = core.parseWords("te\nté\nraïm\npingüino", core.spellingVersion(true)).words;
+  for (const difficulty of ["easy", "medium", "hard"]) {
+    for (const keepAccents of [true, false]) {
+      const board = core.buildPuzzleData(words, "10", difficulty, { sourceLang: "es", keepAccents }, { random: () => 0 });
+      const targets = new Set(board.placements.flatMap(p => p.cells.map(({ row, col }) => row * 10 + col)));
+      const accents = board.grid.flat().filter((letter, index) => !targets.has(index) && /[^A-ZÑÇ]/u.test(letter));
+      assert.deepEqual(accents.sort(), keepAccents && difficulty !== "easy" ? ["É", "Ï", "Ü"] : []);
+      for (const placement of board.placements) assert.equal(lettersForPlacement(board.grid, placement), placement.wordId);
+    }
+  }
+  const full = core.parseWords("téx\nàbc\nïud", core.spellingVersion(true)).words;
+  const board = core.buildPuzzleData(full, "3", "hard", { keepAccents: true }, { random: () => 0 });
+  assert.equal(board.grid.flat().length, 9);
+  for (const placement of board.placements) assert.equal(lettersForPlacement(board.grid, placement), placement.wordId);
+});
+
 test("cedillas distinguish words on new boards and keep their old IDs on earlier boards", () => {
   const text = "plaça\nplaca\nplac\u0327a\nbraç";
   const current = core.decodePuzzleConfig(core.encodePuzzleConfig({ words: text }));

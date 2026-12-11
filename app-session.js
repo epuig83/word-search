@@ -54,12 +54,13 @@
       state.resumeAvailable = false;
       clearSelection();
       // Untimed boards start too: startTimer also runs the play-time stopwatch.
-      if (!state.timerExpired && state.foundWordIds?.size !== state.puzzle.words?.length) {
+      if (!state.timerExpired && !state.finishedEarly && state.foundWordIds?.size !== state.puzzle.words?.length) {
         startTimer(resuming ? state.timerSecondsLeft : (state.timerSecondsLeft || state.puzzle.timerDuration));
       }
       render();
       onSessionChange();
-      focusGridCell(setFocusedCell(state.focusedCell || { row: 0, col: 0 }));
+      if (dom.completionMessage && !dom.completionMessage.hidden) focusResult();
+      else focusGridCell(setFocusedCell(state.focusedCell || { row: 0, col: 0 }));
     }
 
     function setTab(tab) {
@@ -94,7 +95,7 @@
       if (shouldShowStudentStartOverlay()) {
         focusStudentStartButton();
       } else if (enteringStudent && state.studentSessionStarted) {
-        if (dom.completionMessage && !dom.completionMessage.hidden) focusResultAction();
+        if (dom.completionMessage && !dom.completionMessage.hidden) focusResult();
         else if (state.timerPaused) dom.pauseButton?.focus();
         else focusGridCell(state.focusedCell, { reveal: true });
       }
@@ -106,6 +107,7 @@
         state.studentSessionStarted &&
         state.foundWordIds.size !== state.puzzle.words.length &&
         !state.timerExpired &&
+        !state.finishedEarly &&
         !state.timerPaused &&
         state.playStartedAt === null
       ) {
@@ -113,8 +115,10 @@
       }
     }
 
-    function focusResultAction() {
-      (dom.sendResultsButton?.hidden === false ? dom.sendResultsButton : dom.playAgainButton)?.focus();
+    function focusResult({ returning = false, preventScroll = false } = {}) {
+      // Another Enter after a selection must never replay or submit a game.
+      const focusSend = !state.finishedEarly && (returning || state.lastBoardInputMode !== "keyboard") && !dom.sendResultsButton.hidden;
+      (focusSend ? dom.sendResultsButton : dom.completionMessage).focus({ preventScroll });
     }
 
     // The name is only ever needed to submit results, so it is asked for at that
@@ -202,7 +206,7 @@
       dom.viewResultButton?.addEventListener("click", () => {
         state.completionDismissed = false;
         render();
-        focusResultAction();
+        focusResult({ returning: true });
       });
 
       dom.printButton.addEventListener("click", () => printCurrentPuzzle());
@@ -367,13 +371,27 @@
       }
 
       if (dom.sendResultsButton) {
+        const showFeedback = key => {
+          state.resultFeedback = key;
+          render();
+          dom.resultFeedback.scrollIntoView({ block: "nearest" });
+        };
+        const isOffline = () => {
+          if (globalThis.navigator?.onLine !== false) return false;
+          showFeedback("msg_send_offline");
+          return true;
+        };
+        const refreshConnection = () => {
+          if (state.resultFeedback === "msg_send_offline" || state.resultFeedback === "msg_send_retry") {
+            state.resultFeedback = navigator.onLine ? "msg_send_retry" : "msg_send_offline";
+            render();
+          }
+        };
+        window.addEventListener("online", refreshConnection);
+        window.addEventListener("offline", refreshConnection);
         const submitResults = () => {
           const formParsed = state.formTemplate ? parseResultForm(state.formTemplate) : null;
-          if (!formParsed || !state.puzzle) return;
-          if (typeof navigator !== "undefined" && navigator.onLine === false) {
-            if (dom.boardStatus) dom.boardStatus.textContent = getTranslations().msg_send_offline;
-            return;
-          }
+          if (!formParsed || !state.puzzle || isOffline()) return;
           const t = getTranslations();
           const total = state.puzzle.words.length;
           const found = state.foundWordIds.size;
@@ -389,17 +407,14 @@
           );
           window.open(url, "_blank", "noopener");
           // Google Forms still needs its own Submit press, or nothing reaches the teacher.
-          if (dom.boardStatus) dom.boardStatus.textContent = t.msg_form_opened;
+          showFeedback("msg_form_opened");
         };
 
         dom.sendResultsButton.addEventListener("click", () => {
           const formParsed = state.formTemplate ? parseResultForm(state.formTemplate) : null;
           if (!formParsed || !state.puzzle) return;
           // Check the connection first: no point asking for a name we cannot send.
-          if (typeof navigator !== "undefined" && navigator.onLine === false) {
-            if (dom.boardStatus) dom.boardStatus.textContent = getTranslations().msg_send_offline;
-            return;
-          }
+          if (isOffline()) return;
           if (!state.studentName.nom) {
             openStudentNameModal(submitResults);
             return;
@@ -411,6 +426,7 @@
 
     return Object.freeze({
       bindEvents,
+      focusResult,
       setTab,
       startStudentSession,
     });

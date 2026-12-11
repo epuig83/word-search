@@ -45,7 +45,7 @@ for (const width of [1440, 390]) {
         await generatePuzzle(page, { openStudent: false, size: "8", timer: "0" });
       } else {
         await page.goto("/index.html");
-        await page.getByLabel("Exemple guiat").selectOption({ label: "Primers passos: animals" });
+        await page.getByLabel("Fitxes i exemples").selectOption({ label: "Primers passos: animals" });
         await page.getByRole("button", { name: "Carregar exemple", exact: true }).click();
       }
 

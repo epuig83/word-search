@@ -12,7 +12,9 @@ Small dependency-free web app for creating word search activities for primary sc
 
 New activities start with the **First steps** preset: an 8×8 grid, words running right or down, no timer, and unlimited hints. Each language includes a six-animal example for getting started. Changing presets keeps the vocabulary you have entered; words can be as short as two letters.
 
-New boards keep Ç and Ñ in words, so a class can search for both `plaça` and `placa`. Previously shared and saved activities keep their original letters and pupil progress.
+New boards keep Ç and Ñ in words, so a class can search for both `plaça` and `placa`. For spelling practice, select **Keep accent marks** below the word list. Pupils can then find `mes` and `més` or `te` and `té` separately. On medium and hard boards, spare cells also contain examples of the accented vowels in the answers. The board and printed worksheets show which directions to search.
+
+Before using accent practice for the first time, open the teacher’s shared link online on each classroom device. An older installation needs a connection to download the update page. If it asks you to update, finish any current activity, close all app tabs and windows, then reopen the same link. Once the new version is ready for offline use, the links also work without a connection.
 
 Select **Play from definitions** below the word list to let pupils work out each word before finding it. For example, enter `sun: The star that gives us light`. The app uses the library definition for words you leave without one and lists any that still need a clue. Pupils see the answer beside its definition once they find it. Shared boards and printed worksheets use the same clues. The printed answer key pairs each clue with its word.
 
@@ -29,9 +31,11 @@ Select **Play from definitions** below the word list to let pupils work out each
 - Student session, tab switching, and modal flows live in `app-session.js`.
 - DOM behavior and app interaction logic live in `app.js`.
 
-## Teacher-Saved Examples
+## Saved Worksheets and Examples
 
-- `Save` does not write back to `data.js`.
+After reviewing a board, choose **Save this worksheet**. **My worksheets** shows every saved board in this browser, with its vocabulary language beside the title. Open one from any interface language to print the identical letters and answer key. When editing it, **Vocabulary language** keeps the word library, dictionary and worksheet in the chosen language even if you switch menus or reload the draft. A worksheet and an example can share a title. The JSON backup includes both, so a saved worksheet can be reprinted on another computer.
+
+- **Save example** stores a reusable template in the browser.
 - You can save an example with two or more distinct words. Custom examples are stored in the laptop browser with `localStorage`.
 - That means they stay available after refreshing the page on the same computer.
 - To move them to another laptop, use `Export JSON` and `Import JSON`. The backup includes the prefilled Google Forms examples saved by the teacher.
@@ -46,6 +50,7 @@ Select **Play from definitions** below the word list to let pupils work out each
 - Local activities reopen in the chosen interface language. The vocabulary keeps its original dictionary and pronunciation language when you change the size or play mode. Saved examples retain that language too.
 - A saved game offers **Continue** or **New pupil: start fresh**. Starting fresh keeps the same puzzle and resets the score, timer, hints, and any result-submission name. Completed and expired games can also be reviewed or restarted.
 - In **Play from definitions**, open a clue and choose **Find on the board**. The definition stays above the grid, and the keyboard returns to the current cell. This action is free and works with hints switched off. Continuing a saved game restores the chosen definition.
+- Choosing *orange* from **Colours** adds the clue about mixing paints. Choosing it from **Fruits** gives the clue about the fruit. The same applies to *taronja* and *naranja*. The teacher can edit a category clue in the word list, and it travels with the shared and printed activity.
 - Pupils can choose a word from the hint picker or use **Hint for this word** while reading its definition. The first hint marks the starting letter and takes keyboard focus there. Pupils can then ask for the direction. Each new step costs one hint when hints are limited. Reopening a definition and asking again shows the furthest step already seen for that word for free.
 - Continuing a saved game restores the visible clue. It stays beside the board until its word is found, another clue is chosen, or the pupil hides it. The direction can be requested there immediately, without reopening the picker.
 - Definitions and the hint picker suspend both the countdown and play-time stopwatch. Closing them resumes an active game, preserves a manual pause, and never restarts a finished game.
@@ -64,7 +69,10 @@ Select **Play from definitions** below the word list to let pupils work out each
 - **Full screen** in the pupil area hides the tabs so the board fills the projector.
 - On phones, the word list appears above the grid and the activity actions below it.
 - Tablets up to 1024px also place the words above the board, leaving room for larger cells. Colours live in a compact disclosure; contrast and full screen remain directly available.
-- Found-word tiles remain fully clickable for definitions. At the end, **Review words** offers up to two words. When a definition activity runs out of time, pupils can review answers to clues they missed, even with zero words found. Within the review, words for which the pupil asked for the direction come first, followed by those for which they asked for the first letter. Ties follow the original word list. **Repeat this puzzle** resets progress on the same board.
+- Found-word tiles remain fully clickable for definitions. After solving the entire board, **Review words** offers up to two definitions. After time expires or a pupil finishes early, the result lists every remaining word. Pupils can tap a word or review the whole list to see each path and its start and end coordinates on the original grid. Words with hints come first, including those without a dictionary definition. **Repeat this puzzle** resets progress on the same board.
+- At the end of class a pupil can choose **Finish for today**, even on an untimed board. The confirmation pauses play time. Finishing keeps the partial result after a reload and lists all words left to find. Pupils can send the result separately if the teacher configured Google Forms.
+- Finishing a word search with the keyboard moves focus to the result. Press Tab to choose an action and Enter to activate it. The result card expands to fit its controls in either tablet orientation.
+- If a pupil tries to send results offline, a message appears beside **Send results**. Once the connection returns, the pupil can press the button again. Reconnecting never sends a result automatically.
 - Printable worksheets include the word list and a short vocabulary follow-up. Teachers can also print an answer key.
 - New Google Forms activities require separate questions for first name, surname, result and topic, in that order. The teacher keeps the prefilled examples locally. Shared links contain the form address and empty question fields. Older links with three questions can still send the score. With fewer than three, the pupil can play and the send action stays hidden. When a form is configured, students are asked for a name or alias only when they press `Send results`, and see which data will be submitted; surnames are optional and the dialog can be dismissed. The result field reads `found/total · play time · clues used` (for example `8/8 · 04:12 · 2 hints`), and pupils are reminded to press Submit in the form that opens. Play time is also shown on untimed boards.
 - The teacher PIN is a local classroom lock stored in the browser on that laptop; it is not server-backed authentication.
@@ -99,7 +107,9 @@ After creating an activity, choose **Prepare versions** in the teacher's activit
 
 In a batch, each worksheet and answer key occupies one A4 page. A content-fit check blocks printing if a sheet would overflow at readable type sizes. The dialog explains how to reduce the content. A single worksheet or answer key with long definitions can continue onto additional pages. Answer cells remain marked when browser background graphics are disabled.
 
-Preparing or cancelling a batch leaves the activity, saved draft and pupil progress intact. Models remain available for repeat printing while the page holds the same activity; generating or loading another activity invalidates the batch. A reload clears the temporary batch. Preparation yields between attempts, supports cancellation, and stops after three attempts per new model or a six-second generation budget. A failed batch cannot be printed partially. The existing single worksheet and answer-key actions remain available.
+Choose **Save this worksheet** before or after preparing versions to keep their exact grids and answer keys. If you have already saved this board, preparing more versions adds them to the same worksheet. Reopen it from **My worksheets** and choose **Prepare versions** to reprint them. Printing a smaller set keeps the other models available. The JSON backup includes the saved versions. Pupil links only share the main board.
+
+Unsaved versions last until the activity changes or the page reloads. If the browser cannot store a batch, save a PDF before closing it. Preparing or cancelling a batch leaves the activity, draft and pupil progress intact. Generation stops after three attempts per model or six seconds in total. The app only prints complete batches.
 
 ## If the Browser Shows Warnings with `file://`
 

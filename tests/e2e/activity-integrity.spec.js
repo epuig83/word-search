@@ -10,6 +10,103 @@ test.beforeEach(async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
 });
 
+async function printedAnswerKey(page) {
+  await page.locator("#teacher-print-solution-button").click();
+  const sheet = page.locator("#variant-print-root .variant-sheet");
+  await expect(sheet.locator(".variant-mark").first()).toBeAttached();
+  const result = await sheet.innerHTML();
+  await page.evaluate(() => window.dispatchEvent(new Event("afterprint")));
+  return result;
+}
+
+test("a named worksheet preserves its printed grid and exact answer key independently of its template", async ({ page, browser }) => {
+  await page.addInitScript(() => { window.print = () => {}; });
+  await page.goto("/es.html");
+  await page.locator("#title-input").fill("El cielo");
+  await page.locator("#words-input").fill("sol\nluna\nmarte");
+  await page.locator(".sample-management summary").click();
+  await page.locator("#save-sample-button").click();
+  await page.locator("#generate-button").click();
+  const original = await printedAnswerKey(page);
+  const save = page.getByRole("button", { name: "Guardar esta ficha" });
+  await save.click();
+  await expect(page.locator("#teacher-ready-note")).toContainText("Mis fichas");
+  const select = page.locator("#sample-select");
+  const worksheet = await select.inputValue();
+  await expect(select.locator("option[value^='custom:']")).toHaveCount(1);
+  await expect(select.locator("option[value^='sheet:']")).toHaveText([/^El cielo · español$/iu]);
+  const downloadPromise = page.waitForEvent("download");
+  await page.locator("#export-samples-button").click();
+  const backup = fs.readFileSync(await (await downloadPromise).path());
+  await page.locator("#title-input").fill("El mar");
+  await expect(save).toBeDisabled();
+  await page.locator("#words-input").fill("pez\nagua");
+  await page.locator("#generate-button").click();
+  await expect(page.locator("#teacher-ready-topic")).toHaveText("El mar");
+  await page.reload();
+  await select.selectOption(worksheet);
+  const open = page.getByRole("button", { name: "Abrir ficha" });
+  await open.click();
+  await page.locator("#confirm-modal-cancel").click();
+  await expect(page.locator("#teacher-ready-topic")).toHaveText("El mar");
+  await open.click();
+  await page.locator("#confirm-modal-confirm").click();
+  await expect(page.locator("#teacher-ready-card")).toBeFocused();
+  expect(await printedAnswerKey(page)).toBe(original);
+  const imported = await browser.newPage({ reducedMotion: "reduce" });
+  try {
+    await imported.addInitScript(() => { window.print = () => {}; });
+    await imported.goto(page.url());
+    await imported.locator("#import-samples-input").setInputFiles({ name: "fichas.json", mimeType: "application/json", buffer: backup });
+    await imported.locator("#sample-select").selectOption(worksheet);
+    await imported.getByRole("button", { name: "Abrir ficha" }).click();
+    expect(await printedAnswerKey(imported)).toBe(original);
+  } finally { await imported.close(); }
+});
+
+test("a corrupt worksheet in an import preserves the existing library and reviewed board", async ({ page }) => {
+  await generatePuzzle(page, { title: "Sol", words: "sol", openStudent: false });
+  await page.locator("#save-worksheet-button").click();
+  const key = "word-search-custom-samples-v1";
+  const before = await page.evaluate(name => localStorage.getItem(name), key);
+  const payload = JSON.parse(before);
+  expect(payload.samples.ca).toHaveLength(1);
+  const config = core.decodePuzzleConfig(payload.samples.ca[0].snapshot);
+  config.placementPaths = [];
+  payload.samples.ca.push({ snapshot: core.encodePuzzleConfig(config), title: "Sol" }, { title: "Valid example", words: "sol\nmar" });
+  await page.locator("#import-samples-input").setInputFiles({
+    name: "fichas.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(payload)),
+  });
+  await expect(page.locator("#sample-status")).toContainText("fitxer original");
+  expect(await page.evaluate(name => localStorage.getItem(name), key)).toBe(before);
+  await expect(page.locator("#teacher-ready-topic")).toHaveText("Sol");
+});
+
+test("saving a worksheet can be retried after the browser refuses the first write", async ({ page }) => {
+  await page.addInitScript(() => {
+    const write = Storage.prototype.setItem;
+    let refused = false;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === "word-search-custom-samples-v1" && !refused) {
+        refused = true;
+        throw new DOMException("Storage full", "QuotaExceededError");
+      }
+      return write.call(this, key, value);
+    };
+  });
+  await generatePuzzle(page, { title: "Sol", words: "sol", openStudent: false });
+  const save = page.locator("#save-worksheet-button");
+  await save.click();
+  await expect(page.locator("#status-message")).toContainText("No s'ha pogut desar");
+  const sheets = page.locator("#sample-select optgroup[label='Les meves fitxes'] option");
+  await expect(sheets).toHaveCount(0);
+  await save.click();
+  await expect(sheets).toHaveText([/^Sol · català$/iu]);
+  await expect(page.locator("#status-message")).not.toHaveClass(/is-error/);
+  await page.reload();
+  await expect(sheets).toHaveText([/^Sol · català$/iu]);
+});
+
 for (const lang of ["ca", "es", "en"]) {
   test(`${lang} two-word examples retain teacher definitions through export, reload and import`, async ({ page, browser }) => {
     const words = "sol: Una estrella, amb llum.\nluna: Mi satélite.";
@@ -238,7 +335,7 @@ test("regenerating after a language switch keeps the vocabulary, dictionary and 
   await expect(page.locator("#variant-print-root .variant-title")).toHaveAttribute("lang", "es");
 });
 
-test("changing play mode keeps the vocabulary language and replacing its words uses the current language", async ({ page }) => {
+test("editing words keeps the worksheet language until the teacher changes it explicitly", async ({ page }) => {
   await page.goto("/es.html");
   const words = page.locator("#words-input");
   const create = page.locator("#generate-button");
@@ -252,6 +349,8 @@ test("changing play mode keeps the vocabulary language and replacing its words u
   await expect(preview).toHaveAttribute("lang", "es");
   await expect(preview.locator("li").last()).toHaveText("Satélite que gira alrededor de la Tierra.");
   await words.fill("sun\nmoon");
+  await expect(page.getByLabel("Vocabulary language")).toHaveValue("es");
+  await page.getByLabel("Vocabulary language").selectOption("en");
   await create.click();
   await expect(preview).toHaveAttribute("lang", "en");
   await expect(preview.locator("li").last()).toHaveText("The natural satellite that goes around Earth.");

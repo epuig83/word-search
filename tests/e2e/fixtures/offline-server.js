@@ -5,7 +5,7 @@ const { APP_SHELL, buildOfflineManifest, serializeOfflineManifest } = require(".
 
 const root = path.resolve(__dirname, "../../..");
 
-function createRelease(label, { ignoreStatus = false } = {}) {
+function createRelease(label, { ignoreStatus = false, beforeAccents = false } = {}) {
   const files = new Map([...APP_SHELL, "sw.js", "robots.txt", "sitemap.xml"].map(filename => [filename, fs.readFileSync(path.join(root, filename))]));
   for (const filename of ["index.html", "es.html", "en.html"]) {
     files.set(filename, Buffer.from(files.get(filename).toString().replace("<html ", `<html data-release="${label}" `)));
@@ -15,7 +15,16 @@ function createRelease(label, { ignoreStatus = false } = {}) {
   if (ignoreStatus) {
     files.set("sw.js", Buffer.from(`self.addEventListener("message", event => { if (event.data?.type === "OFFLINE_STATUS") event.stopImmediatePropagation(); });\n${files.get("sw.js")}`));
   }
+  if (beforeAccents) {
+    files.set("core.js", Buffer.from(`${files.get("core.js")}\nglobalThis.WORD_SEARCH_CORE = { ...globalThis.WORD_SEARCH_CORE, spellingVersion: () => 3 };\n`));
+  }
   const manifest = buildOfflineManifest(filename => files.get(filename));
+  if (beforeAccents) {
+    // The installed release does not intercept the new entry point.
+    manifest.assets = manifest.assets.filter(asset => !asset.url.startsWith("./accents."));
+    files.delete("accents.html");
+    files.delete("accents.js");
+  }
   files.set("offline-manifest.js", Buffer.from(serializeOfflineManifest(manifest)));
   return { files, manifest };
 }
@@ -60,7 +69,11 @@ async function startOfflineServer({ maxUrlLength = Infinity } = {}) {
     url: `http://127.0.0.1:${server.address().port}/word-search/`,
     releases,
     requests,
-    publish(label, fail = null) { current = releases[label]; failure = fail; },
+    publish(label, fail = null) {
+      if (label === "beforeAccents") releases.beforeAccents = createRelease(label, { beforeAccents: true });
+      current = releases[label];
+      failure = fail;
+    },
     holdDownloads() { held = true; },
     releaseDownloads() { held = false; for (const resolve of pending) resolve(); pending.clear(); },
     async close() {
