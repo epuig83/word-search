@@ -48,6 +48,7 @@ test("a tap on the board sends no click to whatever appears under the finger", a
 });
 
 test("an iPad pupil takes a definition to the grid by touch with hints switched off", async ({ page }) => {
+  test.slow(process.platform === "linux", "Opening clues and checking the full grid in both orientations can exceed 30 seconds on Linux WebKit.");
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/es.html");
   await page.locator("#title-input").fill("Frutas");
@@ -80,6 +81,7 @@ test("an iPad pupil takes a definition to the grid by touch with hints switched 
 });
 
 test("an iPad pupil can ask for a hint from a definition and review the most-assisted words after reloading", async ({ page }) => {
+  test.slow(process.platform === "linux", "Restoring hints, solving six words by touch and reviewing them can exceed 30 seconds on Linux WebKit.");
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/es.html");
   await page.locator("#title-input").fill("El cielo");
