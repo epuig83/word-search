@@ -637,6 +637,9 @@
       const feedback = hasSendResults && state.resultFeedback ? t[state.resultFeedback] : "";
       dom.resultFeedback.hidden = !feedback;
       if (dom.resultFeedback.textContent !== feedback) dom.resultFeedback.textContent = feedback;
+      dom.resultFormLink.hidden = !hasSendResults || !state.resultFormUrl;
+      if (dom.resultFormLink.hidden) dom.resultFormLink.removeAttribute("href");
+      else dom.resultFormLink.href = state.resultFormUrl;
       if (dom.completionTime) {
         if (isComplete) {
           dom.completionTime.textContent = t.completion_time.replace("{time}", formatSecondsAsClock(playElapsedSeconds()));

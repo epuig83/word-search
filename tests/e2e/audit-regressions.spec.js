@@ -318,6 +318,8 @@ test("regenerating an older board keeps its language and each distinct spelling 
   await page.locator("#advanced-settings-details summary").click();
   await page.locator("#size-input").selectOption("10");
   await page.locator("#generate-button").click();
+  await expect(page.locator("#confirm-modal-text")).toContainText(/game in progress.*0 \/ 1/);
+  await page.locator("#confirm-modal-confirm").click();
   const preview = page.locator("#teacher-preview-words");
   await expect(preview).toHaveAttribute("lang", "ca");
   await expect(preview.locator("li")).toHaveText(clues);

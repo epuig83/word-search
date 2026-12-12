@@ -663,7 +663,11 @@ test("drag selection wins on a board that fits and yields to panning on one that
   await expect(page.locator("#grid-container")).not.toHaveClass(/is-scrollable/);
   await expect(page.locator("#puzzle-grid")).toHaveCSS("touch-action", "none");
 
-  await generatePuzzle(page, { size: "16", timer: "0", hints: "0" });
+  await unlockTeacherView(page);
+  await page.locator("#size-input").selectOption("16");
+  await page.locator("#generate-button").click();
+  await page.locator("#confirm-modal-confirm").click();
+  await page.locator("#teacher-open-student-button").click();
   await startStudentSession(page);
 
   await expect(page.locator("#grid-container")).toHaveClass(/is-scrollable/);

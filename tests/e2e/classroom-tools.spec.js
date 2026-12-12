@@ -75,6 +75,9 @@ test("offline feedback stays by the send button and retry needs a pupil action",
   await expect(page.locator("#completion-message")).toBeFocused();
   const send = page.locator("#send-results-button");
   const feedback = page.locator("#result-feedback");
+  const formLink = page.locator("#result-form-link");
+  await expect(formLink).toBeHidden();
+  await expect(formLink).not.toHaveAttribute("href");
   await context.setOffline(true);
   await send.click();
   await expect(feedback).toContainText("No hi ha internet");
@@ -94,12 +97,55 @@ test("offline feedback stays by the send button and retry needs a pupil action",
   await send.click();
   await expect(feedback).toContainText("Prem «Envia»");
   expect(await page.evaluate(() => window.sent.length)).toBe(1);
+  await expect(formLink).toBeInViewport({ ratio: 0.99 });
+  await expect(formLink).toHaveAttribute("href", await page.evaluate(() => window.sent[0]));
+  await context.setOffline(true);
+  await expect(feedback).toContainText("No hi ha internet");
+  await expect(formLink).toBeHidden();
+  await expect(formLink).not.toHaveAttribute("href");
+  await context.setOffline(false);
+  await expect(feedback).toContainText("Ja tens connexió");
+  await expect(formLink).toBeHidden();
+  expect(await page.evaluate(() => window.sent.length)).toBe(1);
+  await send.click();
+  await expect(formLink).toBeVisible();
   await page.locator("#play-again-button").click();
+  await expect(formLink).not.toHaveAttribute("href");
   await startStudentSession(page);
   await page.locator("#finish-today-button").click();
   await page.locator("#confirm-modal-confirm").click();
   await expect(send).toBeVisible();
   await expect(feedback).toBeHidden();
+  await expect(formLink).toBeHidden();
+});
+
+test("a blocked popup leaves a same-tab link to the exact prefilled form", async ({ page }) => {
+  await page.addInitScript(() => {
+    window.open = url => {
+      window.attemptedForm = url;
+      throw new Error("Popup blocked");
+    };
+  });
+  await page.route("https://docs.google.com/**", route => route.fulfill({ contentType: "text/html", body: "Form" }));
+  await page.goto(sharedPath());
+  await startStudentSession(page);
+  await solvePlacement(page, SOL);
+  await solvePlacement(page, LUNA);
+  await page.locator("#send-results-button").click();
+  await page.locator("#student-nom-input").fill("Núria");
+  await page.locator("#student-name-modal button[type=submit]").click();
+
+  const attempted = await page.evaluate(() => window.attemptedForm);
+  expect(new URL(attempted).searchParams.get("entry.1")).toBe("Núria");
+  const link = page.getByRole("link", { name: /Si no se ha abierto el formulario/ });
+  await expect(link).toHaveAttribute("href", attempted);
+  await expect(page.locator("#result-feedback")).toHaveText(/^Pulsa «Enviar» en el formulario/);
+  expect((await new AxeBuilder({ page }).include("#completion-message").analyze()).violations).toEqual([]);
+  const stored = await page.evaluate(() => JSON.stringify(localStorage));
+  expect(stored).not.toContain("Núria");
+  expect(stored).not.toContain(attempted);
+  await link.click();
+  await expect(page).toHaveURL(attempted);
 });
 
 test("untimed play time survives a reload and reaches the form with the hints used", async ({ page }) => {
@@ -127,6 +173,11 @@ test("untimed play time survives a reload and reaches the form with the hints us
   const opened = await page.evaluate(() => window.__opened);
   expect(new URL(opened[0]).searchParams.get("entry.3")).toBe("2/2 · 01:10 · 1 pista");
   await expect(page.locator("#result-feedback")).toHaveText(/Pulsa «Enviar»/);
+  await expect(page.locator("#result-form-link")).toHaveAttribute("href", opened[0]);
+  await page.reload();
+  await startStudentSession(page);
+  await expect(page.locator("#result-form-link")).toBeHidden();
+  await expect(page.locator("#result-form-link")).not.toHaveAttribute("href");
 });
 
 test("a teacher definition from a shared link wins over the library's", async ({ page }) => {

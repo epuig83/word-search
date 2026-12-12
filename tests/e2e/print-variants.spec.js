@@ -194,6 +194,8 @@ test("variant preparation preserves found words, hints and the saved pupil sessi
   await page.locator("#title-input").fill("Changed activity");
   await expect(page.locator("#teacher-variants-button")).toBeDisabled();
   await page.locator("#generate-button").click();
+  await expect(page.locator("#confirm-modal-text")).toContainText("1 / 4");
+  await page.locator("#confirm-modal-confirm").click();
   await page.locator("#teacher-variants-button").click();
   await expect(page.locator("#variants-preview .variant-sheet")).toHaveCount(0);
   await expect(page.locator("#variants-print")).toBeDisabled();

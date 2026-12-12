@@ -135,6 +135,7 @@ test("placeholder keys contain expected tokens across all languages", () => {
     teacher_ready_meta: ["{count}", "{size}", "{difficulty}"],
     grid_cell_label: ["{letter}", "{row}", "{col}"],
     completion_score: ["{found}", "{total}"],
+    msg_replace_game: ["{title}", "{found}", "{total}"],
     msg_hint_used: ["{word}"],
   };
 

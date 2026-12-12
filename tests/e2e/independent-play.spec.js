@@ -320,6 +320,8 @@ test("the teacher previews the exact board and solution without changing a pupil
   await page.locator("#title-input").fill("Tema cambiado");
   await expect(page.locator("#teacher-preview")).toBeHidden();
   await page.locator("#generate-button").click();
+  await expect(page.locator("#confirm-modal-text")).toContainText("1 / 2");
+  await page.locator("#confirm-modal-confirm").click();
   await expect(page.locator("#teacher-preview")).toBeVisible();
   await expect(page.locator("#teacher-preview-solution")).toHaveAttribute("aria-pressed", "false");
 });

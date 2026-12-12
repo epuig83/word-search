@@ -23,6 +23,7 @@
     generatePuzzle,
     currentWorksheet,
     openWorksheet,
+    replacementPrompt,
     maxDefinitionLength,
     normalizeWord,
     normalizeSampleTitle,
@@ -418,9 +419,9 @@
       }
 
       const message = sample.snapshot ? getTranslations().sheet_confirm_open : getTranslations().msg_confirm_replace;
-      if (isFormDirty() && !(await confirmDialog({ message }))) {
-        return;
-      }
+      const prompt = replacementPrompt({ message: isFormDirty() ? message : "", snapshot: sample.snapshot });
+      if (prompt && !(await confirmDialog(prompt))) return;
+      if (state.workspaceConflict) return;
 
       if (sample.snapshot) {
         if (openWorksheet(sample)) renderSampleOptions(value);
@@ -442,7 +443,7 @@
         syncFormTemplateFeedback();
       }
       syncWordsUi();
-      await generatePuzzle();
+      await generatePuzzle({ replacementConfirmed: true });
     }
 
     function appendLibraryWord(word, definition) {

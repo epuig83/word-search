@@ -155,6 +155,7 @@ function createFixture() {
     pinChangeDetails: createFakeElement({ open: true }),
     sendResultsButton: createFakeElement(),
     resultFeedback: createFakeElement({ scrollIntoView() {} }),
+    resultFormLink: createFakeElement({ scrollIntoView() {} }),
     boardStatus: createFakeElement(),
   };
 
@@ -367,6 +368,7 @@ test("sendResultsButton uses the parsed form configuration and opens the expecte
       "Animals del bosc",
     ]]);
     assert.deepEqual(openCalls, [["https://example.com/form-submit", "_blank", "noopener"]]);
+    assert.equal(state.resultFormUrl, openCalls[0][0]);
     // The pupil still has to press Submit inside Google Forms.
     assert.equal(state.resultFeedback, "msg_form_opened");
   });

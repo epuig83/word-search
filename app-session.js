@@ -33,6 +33,7 @@
     printAnswerKey,
     shareCurrentPuzzle,
     confirmDialog,
+    confirmSharedStart,
     formatSecondsAsClock,
     formatCount,
     playElapsedSeconds,
@@ -47,8 +48,9 @@
       return false;
     }
 
-    function startStudentSession() {
+    async function startStudentSession() {
       if (!state.puzzle || state.studentSessionStarted) return;
+      if (state.previousGame && !(await confirmSharedStart())) return;
       const resuming = state.resumeAvailable;
       state.studentSessionStarted = true;
       state.resumeAvailable = false;
@@ -371,10 +373,12 @@
       }
 
       if (dom.sendResultsButton) {
-        const showFeedback = key => {
+        const showFeedback = (key, formUrl = null) => {
           state.resultFeedback = key;
+          state.resultFormUrl = formUrl;
           render();
-          dom.resultFeedback.scrollIntoView({ block: "nearest" });
+          const target = formUrl ? dom.resultFormLink : dom.resultFeedback;
+          target.scrollIntoView({ block: "nearest" });
         };
         const isOffline = () => {
           if (globalThis.navigator?.onLine !== false) return false;
@@ -382,13 +386,18 @@
           return true;
         };
         const refreshConnection = () => {
-          if (state.resultFeedback === "msg_send_offline" || state.resultFeedback === "msg_send_retry") {
+          if (state.resultFeedback === "msg_send_offline" || state.resultFeedback === "msg_send_retry" ||
+              (state.resultFormUrl && !navigator.onLine)) {
+            state.resultFormUrl = null;
             state.resultFeedback = navigator.onLine ? "msg_send_retry" : "msg_send_offline";
             render();
           }
         };
         window.addEventListener("online", refreshConnection);
         window.addEventListener("offline", refreshConnection);
+        dom.resultFormLink.addEventListener("click", event => {
+          if (isOffline()) event.preventDefault();
+        });
         const submitResults = () => {
           const formParsed = state.formTemplate ? parseResultForm(state.formTemplate) : null;
           if (!formParsed || !state.puzzle || isOffline()) return;
@@ -405,9 +414,13 @@
             resultat,
             state.puzzle.title || ""
           );
-          window.open(url, "_blank", "noopener");
-          // Google Forms still needs its own Submit press, or nothing reaches the teacher.
-          showFeedback("msg_form_opened");
+          // With noopener even a successful open can return null. Always offer the same link.
+          try {
+            window.open(url, "_blank", "noopener");
+          } catch {
+            // Some browsers reject popups outright.
+          }
+          showFeedback("msg_form_opened", url);
         };
 
         dom.sendResultsButton.addEventListener("click", () => {

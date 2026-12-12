@@ -527,6 +527,7 @@
     generating: false,
     workspaceConflict: false,
     keepDraftFromLink: false,
+    previousGame: null,
     draftNeedsSave: false,
     deferredTeacherDraft: null,
     generatedForm: null,
@@ -571,7 +572,7 @@
     };
   }
 
-  function buildInitialPuzzleProgress() {
+  function buildInitialPuzzleProgress(puzzle = state.puzzle) {
     return {
       mode: "student",
       foundWordIds: new Set(),
@@ -579,7 +580,7 @@
       foundPlacementIds: new Set(),
       prevFoundPlacementIds: new Set(),
       foundWordColors: new Map(),
-      hintsRemaining: state.puzzle?.hintsAllowed || 0,
+      hintsRemaining: puzzle?.hintsAllowed || 0,
       clickAnchor: null,
       previewCells: [],
       dragSelection: null,
@@ -598,7 +599,7 @@
       learningPause: null,
       reviewWordIds: [],
       reviewIndex: 0,
-      timerSecondsLeft: state.puzzle?.timerDuration || 0,
+      timerSecondsLeft: puzzle?.timerDuration || 0,
       timerRemainingMs: null,
       elapsedSeconds: 0,
       playStartedAt: null,
@@ -608,6 +609,7 @@
       hintCell: null,
       completionDismissed: false,
       resultFeedback: null,
+      resultFormUrl: null,
     };
   }
 
@@ -615,6 +617,7 @@
     if (!state.restoring && !checkWorkspace()) return;
     stopTimer();
     resetFeedback?.();
+    state.previousGame = null;
     Object.assign(state, buildInitialPuzzleProgress());
     dom.gridCells = null;
     dom.wordListItems = null;
@@ -649,7 +652,10 @@
   }
 
   function matchesSavedPuzzle(savedKey, puzzle) {
-    const key = puzzleProgressKey(puzzle);
+    return matchesPuzzleKey(savedKey, puzzleProgressKey(puzzle));
+  }
+
+  function matchesPuzzleKey(savedKey, key) {
     if (savedKey === key) return true;
     // Older progress keys embedded the teacher's original prefilled URL.
     const legacy = decodePuzzleConfig(savedKey);
@@ -658,11 +664,9 @@
     return JSON.stringify(legacy) === JSON.stringify(decodePuzzleConfig(key));
   }
 
-  function saveStudentProgress() {
-    if (!state.puzzle || state.restoring || !checkWorkspace()) return;
-    saveWorkspace();
+  function currentProgressRecord() {
     const remainingMs = state.timerDeadline === null ? state.timerRemainingMs : Math.max(0, state.timerDeadline - Date.now());
-    const saved = saveProgressToStorage({
+    return {
       key: puzzleProgressKey(state.puzzle),
       foundWordIds: [...state.foundWordIds],
       foundWordPaths: Object.fromEntries([...state.foundWordPaths].map(([id, cells]) => [id, serializePlacementCells(cells)])),
@@ -677,7 +681,13 @@
       selectedHintWordId: state.selectedHintWordId,
       boardDefinitionWordId: state.boardDefinitionWordId,
       visibleHintLevel: state.hintDirectionCell ? 2 : state.hintCell ? 1 : 0,
-    }, workspaceStorage);
+    };
+  }
+
+  function saveStudentProgress() {
+    if (!state.puzzle || state.restoring || state.previousGame || !checkWorkspace()) return;
+    saveWorkspace();
+    const saved = saveProgressToStorage(currentProgressRecord(), workspaceStorage);
     // Private mode and a full quota both fail here, and this runs every 5 timer
     // seconds — so warn once instead of silently losing a 20-minute session on reload.
     if (!saved && !state.progressSaveWarned) {
@@ -689,52 +699,77 @@
 
   // Restores the pupil's actual selections after validating their geometry and letters
   // against this board; an invalid stored path falls back to the original placement.
-  function applyResumeProgress(record) {
-    if (!state.puzzle || !record || !Array.isArray(record.foundWordIds)) return;
+  function applyResumeProgress(record, progress) {
+    const { puzzle } = progress;
+    if (!puzzle || !record || !Array.isArray(record.foundWordIds)) return;
     record.foundWordIds.forEach(wordId => {
-      const placement = state.puzzle.placements.find(item => item.wordId === wordId);
-      if (!placement || state.foundWordIds.has(wordId)) return;
-      state.foundPlacementIds.add(placement.placementId);
-      state.foundWordIds.add(wordId);
-      state.foundWordColors.set(wordId, `wc-${state.foundWordColors.size % 5}`);
-      const cells = parsePlacementCells(record.foundWordPaths?.[wordId], wordId.length, state.puzzle.actualSize);
-      const letters = cells?.map(cell => state.puzzle.grid[cell.row][cell.col]).join("");
+      const placement = puzzle.placements.find(item => item.wordId === wordId);
+      if (!placement || progress.foundWordIds.has(wordId)) return;
+      progress.foundPlacementIds.add(placement.placementId);
+      progress.foundWordIds.add(wordId);
+      progress.foundWordColors.set(wordId, `wc-${progress.foundWordColors.size % 5}`);
+      const cells = parsePlacementCells(record.foundWordPaths?.[wordId], wordId.length, puzzle.actualSize);
+      const letters = cells?.map(cell => puzzle.grid[cell.row][cell.col]).join("");
       const valid = letters === wordId || (letters && [...letters].reverse().join("") === wordId);
-      state.foundWordPaths.set(wordId, valid ? cells : placement.cells);
+      progress.foundWordPaths.set(wordId, valid ? cells : placement.cells);
     });
-    if (Number.isFinite(record.timerSecondsLeft) && state.puzzle.timerDuration > 0) {
-      state.timerSecondsLeft = Math.max(0, Math.min(state.puzzle.timerDuration, record.timerSecondsLeft));
+    if (Number.isFinite(record.timerSecondsLeft) && puzzle.timerDuration > 0) {
+      progress.timerSecondsLeft = Math.max(0, Math.min(puzzle.timerDuration, record.timerSecondsLeft));
     }
-    if (Number.isFinite(record.timerRemainingMs) && state.puzzle.timerDuration > 0) {
-      state.timerRemainingMs = Math.max(0, Math.min(state.puzzle.timerDuration * 1000, record.timerRemainingMs));
-      state.timerSecondsLeft = Math.ceil(state.timerRemainingMs / 1000);
+    if (Number.isFinite(record.timerRemainingMs) && puzzle.timerDuration > 0) {
+      progress.timerRemainingMs = Math.max(0, Math.min(puzzle.timerDuration * 1000, record.timerRemainingMs));
+      progress.timerSecondsLeft = Math.ceil(progress.timerRemainingMs / 1000);
     }
-    if (Number.isFinite(record.elapsedSeconds)) state.elapsedSeconds = Math.max(0, record.elapsedSeconds);
-    if (Number.isFinite(record.hintsRemaining) && state.puzzle.hintsAllowed !== -1) {
-      state.hintsRemaining = Math.max(0, Math.min(state.puzzle.hintsAllowed, record.hintsRemaining));
+    if (Number.isFinite(record.elapsedSeconds)) progress.elapsedSeconds = Math.max(0, record.elapsedSeconds);
+    if (Number.isFinite(record.hintsRemaining) && puzzle.hintsAllowed !== -1) {
+      progress.hintsRemaining = Math.max(0, Math.min(puzzle.hintsAllowed, record.hintsRemaining));
     }
-    state.timerExpired = Boolean(record.timerExpired) && state.foundWordIds.size < state.puzzle.words.length;
-    state.finishedEarly = record.finishedEarly === true && !state.timerExpired && state.foundWordIds.size < state.puzzle.words.length;
-    state.puzzle.words.forEach(word => {
+    progress.timerExpired = Boolean(record.timerExpired) && progress.foundWordIds.size < puzzle.words.length;
+    progress.finishedEarly = record.finishedEarly === true && !progress.timerExpired && progress.foundWordIds.size < puzzle.words.length;
+    puzzle.words.forEach(word => {
       const stage = record.hintStages?.[word.id];
-      if (stage === 1 || stage === 2) state.hintStages[word.id] = stage;
+      if (stage === 1 || stage === 2) progress.hintStages[word.id] = stage;
     });
-    const selected = state.puzzle.placements.find(item => item.wordId === record.selectedHintWordId);
-    if (selected && state.puzzle.hintsAllowed !== 0 && state.hintStages[selected.wordId] && !state.foundWordIds.has(selected.wordId)) {
-      state.selectedHintWordId = selected.wordId;
+    const selected = puzzle.placements.find(item => item.wordId === record.selectedHintWordId);
+    if (selected && puzzle.hintsAllowed !== 0 && progress.hintStages[selected.wordId] && !progress.foundWordIds.has(selected.wordId)) {
+      progress.selectedHintWordId = selected.wordId;
       if (record.visibleHintLevel === 1 || record.visibleHintLevel === 2) {
-        state.hintCell = selected.cells[0];
-        if (record.visibleHintLevel === 2 && state.hintStages[selected.wordId] === 2) state.hintDirectionCell = selected.cells[1];
+        progress.hintCell = selected.cells[0];
+        if (record.visibleHintLevel === 2 && progress.hintStages[selected.wordId] === 2) progress.hintDirectionCell = selected.cells[1];
       }
     }
-    if (state.puzzle.definitionMode && !state.timerExpired && !state.finishedEarly && !state.hintCell &&
-        state.puzzle.words.some(word => word.id === record.boardDefinitionWordId && !state.foundWordIds.has(word.id))) {
-      state.boardDefinitionWordId = record.boardDefinitionWordId;
+    if (puzzle.definitionMode && !progress.timerExpired && !progress.finishedEarly && !progress.hintCell &&
+        puzzle.words.some(word => word.id === record.boardDefinitionWordId && !progress.foundWordIds.has(word.id))) {
+      progress.boardDefinitionWordId = record.boardDefinitionWordId;
     }
-    state.resumeAvailable = Boolean(record.started || state.foundWordIds.size || state.timerExpired || state.finishedEarly ||
-      state.timerSecondsLeft !== state.puzzle.timerDuration || state.hintsRemaining !== state.puzzle.hintsAllowed ||
-      Object.keys(state.hintStages).length);
-    if (state.foundWordIds.size === state.puzzle.words.length) state.celebrated = true;
+    progress.resumeAvailable = Boolean(record.started || progress.foundWordIds.size || progress.timerExpired || progress.finishedEarly ||
+      progress.timerSecondsLeft !== puzzle.timerDuration || progress.hintsRemaining !== puzzle.hintsAllowed ||
+      Object.keys(progress.hintStages).length);
+    if (progress.foundWordIds.size === puzzle.words.length) progress.celebrated = true;
+  }
+
+  function gameSummary(progress) {
+    if (!progress.puzzle || !(progress.studentSessionStarted || progress.resumeAvailable)) return null;
+    const found = progress.foundWordIds.size;
+    const total = progress.puzzle.words.length;
+    return {
+      title: progress.puzzle.title,
+      found,
+      total,
+      finished: progress.timerExpired || progress.finishedEarly || found === total,
+    };
+  }
+
+  // A different shared link is only a preview until the pupil starts it. Validate
+  // the old record just as we would on resume, without applying it to the new grid.
+  function previousGameSummary(record) {
+    let puzzle;
+    try { puzzle = restorePuzzleSnapshot(decodePuzzleConfig(record.key)); }
+    catch { return null; }
+    const progress = { puzzle, ...buildInitialPuzzleProgress(puzzle) };
+    applyResumeProgress(record, progress);
+    const summary = gameSummary(progress);
+    return summary && { ...summary, key: record.key };
   }
 
   const dom = {
@@ -885,6 +920,7 @@
     formUrlMapping: document.querySelector("#form-url-mapping"),
     sendResultsButton: document.querySelector("#send-results-button"),
     resultFeedback: document.querySelector("#result-feedback"),
+    resultFormLink: document.querySelector("#result-form-link"),
     studentNameModal: document.querySelector("#student-name-modal"),
     studentNameForm: document.querySelector("#student-name-form"),
     studentNameCancel: document.querySelector("#student-name-cancel"),
@@ -1162,7 +1198,7 @@
 
   // Promise-based replacement for window.confirm: resolves true/false and reuses
   // the shared modal controller (focus trap, restore, Escape/overlay to cancel).
-  function confirmDialog({ title, message, confirmLabel, cancelLabel, pauseClock = false } = {}) {
+  function confirmDialog({ title, message, confirmLabel, cancelLabel, pauseClock = false, focusCancel = false } = {}) {
     const overlay = dom.confirmModal;
     const t = TRANSLATIONS[state.lang];
     if (!overlay || !dom.confirmModalConfirm || !dom.confirmModalCancel) {
@@ -1196,8 +1232,22 @@
       dom.confirmModalCancel.addEventListener("click", onCancel);
       overlay.addEventListener("click", onOverlayClick);
       overlay.addEventListener("keydown", onKeydown);
-      openModal(overlay, pauseClock ? dom.confirmModalCancel : dom.confirmModalConfirm, { pauseClock });
+      openModal(overlay, pauseClock || focusCancel ? dom.confirmModalCancel : dom.confirmModalConfirm, { pauseClock });
     });
+  }
+
+  // Loading an example can replace both a draft and a game. Ask once, before
+  // changing either. Opening the saved copy of the same grid resumes its game.
+  function replacementPrompt({ message, snapshot, confirmLabel } = {}) {
+    const game = state.previousGame || gameSummary(state);
+    if (!game || game.finished || (snapshot && matchesPuzzleKey(game.key || puzzleProgressKey(state.puzzle), snapshot))) {
+      return message ? { message } : null;
+    }
+    const warning = getTranslations().msg_replace_game
+      .replace("{found}", game.found)
+      .replace("{total}", game.total)
+      .replace("{title}", () => game.title);
+    return { message: message ? `${message} ${warning}` : warning, confirmLabel, focusCancel: true };
   }
 
   function buildTeacherReadyMeta(puzzle) {
@@ -1345,7 +1395,7 @@
       saved = saveDraft(readTeacherForm(), workspaceStorage);
       state.draftNeedsSave = !saved;
     }
-    if (state.puzzle && state.generatedForm) {
+    if (state.puzzle && state.generatedForm && !state.previousGame) {
       saved = saveActivity({ key: puzzleProgressKey(state.puzzle), form: state.generatedForm, activeTab: state.activeTab }, workspaceStorage) && saved;
     }
     if (savingDraft || !saved) {
@@ -1711,6 +1761,7 @@
       };
     },
     openWorksheet,
+    replacementPrompt,
     maxDefinitionLength: CORE.MAX_DEFINITION_LENGTH,
     normalizeWord: CORE.normalizeWord,
     normalizeSampleTitle: APP_HELPERS.normalizeSampleTitle,
@@ -1923,6 +1974,13 @@
     printAnswerKey,
     shareCurrentPuzzle,
     confirmDialog,
+    async confirmSharedStart() {
+      const prompt = replacementPrompt({ confirmLabel: getTranslations().btn_start_game });
+      if (prompt && !(await confirmDialog(prompt))) return false;
+      if (!checkWorkspace()) return false;
+      state.previousGame = null;
+      return true;
+    },
     formatSecondsAsClock,
     formatCount,
     playElapsedSeconds,
@@ -1941,8 +1999,8 @@
     },
   });
 
-  async function generatePuzzle({ triggerButton = dom.generateButton } = {}) {
-    if (state.generating || !checkWorkspace()) return;
+  async function generatePuzzle({ triggerButton = dom.generateButton, replacementConfirmed = false } = {}) {
+    if (state.generating || !dom.confirmModal.hidden || !checkWorkspace()) return;
     const t = TRANSLATIONS[state.lang];
     const { words, sourceLang } = readActivityVocabulary();
     const triggerLabel = triggerButton?.querySelector("[data-t]") || triggerButton;
@@ -1977,6 +2035,9 @@
       dom.formTemplateInput?.focus?.();
       return;
     }
+
+    const prompt = !replacementConfirmed && replacementPrompt({ confirmLabel: t.btn_generate });
+    if (prompt && (!(await confirmDialog(prompt)) || !checkWorkspace())) return;
 
     const form = readTeacherForm();
     const previousFocus = document.activeElement;
@@ -2328,7 +2389,7 @@
     });
   }
 
-  function tryLoadPuzzle(param, { formTemplate, interfaceLang, tab = "student" } = {}) {
+  function tryLoadPuzzle(param, { formTemplate, interfaceLang, tab = "student", shared = false } = {}) {
     const config = decodePuzzleConfig(param);
     if (!config) return false;
     let puzzle;
@@ -2338,7 +2399,10 @@
     } catch {
       return false;
     }
-    const savedProgress = loadProgressFromStorage();
+    // Reopening the exact worksheet can happen after a quota failure. The pupil's
+    // in-memory progress is then newer than the last successful save.
+    const savedProgress = state.puzzle && !state.previousGame && matchesSavedPuzzle(param, state.puzzle)
+      ? currentProgressRecord() : loadProgressFromStorage();
     updateLanguage(interfaceLang || config.lang, { persist: formTemplate !== undefined });
     state.puzzle = composePuzzle(puzzle);
     state.formTemplate = formTemplate?.trim() ?? config.formTemplate;
@@ -2357,8 +2421,10 @@
     state.generatedForm = readTeacherForm();
     resetPuzzleProgress();
     if (savedProgress && matchesSavedPuzzle(savedProgress.key, state.puzzle)) {
-      applyResumeProgress(savedProgress);
+      applyResumeProgress(savedProgress, state);
       announce(getTranslations().msg_progress_resumed);
+    } else if (shared && savedProgress) {
+      state.previousGame = previousGameSummary(savedProgress);
     }
     sessionController.setTab(tab);
     return true;
@@ -2388,7 +2454,7 @@
   const lastActivity = loadActivity();
   // An explicit shared link opens in the author's language. It leaves this device's
   // interface preference and unfinished teacher draft available for a normal visit.
-  state.keepDraftFromLink = sharedParam !== null && tryLoadPuzzle(sharedParam);
+  state.keepDraftFromLink = sharedParam !== null && tryLoadPuzzle(sharedParam, { shared: true });
   if (state.keepDraftFromLink) {
     // Revisiting the teacher's own link must keep the original form (including
     // example values and word formatting) paired with this exact board.

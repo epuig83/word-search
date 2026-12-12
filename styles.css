@@ -435,6 +435,18 @@ textarea {
   flex: 1;
 }
 
+#confirm-modal-text {
+  overflow-wrap: anywhere;
+}
+
+#confirm-modal .confirm-modal-actions {
+  flex-wrap: wrap;
+}
+
+#confirm-modal .confirm-modal-actions button {
+  flex-basis: 8rem;
+}
+
 /* Difficulty presets — one click fills the four config selects below. */
 .difficulty-presets-field {
   margin-bottom: 1rem;
@@ -2186,6 +2198,14 @@ details[open] > .teacher-tools-summary::after {
   margin-top: 1.1rem;
   position: relative;
   z-index: 1;
+}
+
+#result-form-link {
+  display: grid;
+  align-items: center;
+  min-height: 44px;
+  margin-top: 0.25rem;
+  text-underline-offset: 0.15em;
 }
 
 #completion-missing summary {
